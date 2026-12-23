@@ -1,0 +1,9 @@
+ModAVD-Mac-UI
+
+The Rust desktop UI is distributed under the GNU Affero General Public
+License, version 3 or later. See LICENSE.
+
+The shared repository scanner in scripts/privacy.py and its configuration
+come from ModAVDManager, copyright 2026 qiyinxi, AGPL-3.0-or-later.
+The Manager CLI and NextDisplay are built separately. Their applicable
+notices accompany the binaries inside the assembled application.

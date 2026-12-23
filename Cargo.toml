@@ -1,0 +1,27 @@
+[package]
+name = "modavd-macos"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-or-later"
+
+[dependencies]
+dioxus = { version = "0.7.10", default-features = false, features = ["minimal", "document", "mounted"] }
+dioxus-desktop = { version = "0.7.10", default-features = false, features = ["tokio_runtime", "devtools"] }
+rfd = { version = "0.17", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["time", "process", "io-util", "macros"] }
+base64 = "0.22"
+
+[profile.dev]
+debug = 0
+strip = "none"
+
+[profile.release]
+# Let the macOS bundler strip the staged Mach-O before local signing.
+strip = "none"
+
+[dev-dependencies]
+dioxus-ssr = "0.7.10"
+tempfile = "3"

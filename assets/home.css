@@ -1,0 +1,48 @@
+.intro {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.intro p {
+  max-height: 15vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  -webkit-user-select: text;
+  color: var(--ink2);
+  line-height: 1.8;
+}
+.shelf {
+  width: 100%;
+}
+.workspace-strip {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 24px 28px;
+  border-block: 1px solid var(--line);
+  background: var(--tint);
+}
+.workspace-strip > .icon {
+  width: 30px;
+  height: 30px;
+  color: var(--blue);
+  flex: none;
+}
+.workspace-strip > div {
+  min-width: 0;
+  flex: 1;
+}
+.workspace-strip p {
+  font: 12px var(--mono);
+  color: var(--muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  margin-top: 6px;
+}
