@@ -105,6 +105,10 @@ pub(super) fn PowerButton(id: Id) -> Element {
         Phase::Starting if instance.busy.is_empty() && s.pending.is_none() => {
             ("refresh", t("继续启动", "Resume"))
         }
+        Phase::Offline if s.start_mode() == StartMode::Windowed => {
+            ("view", t("启动并开窗", "Start in window"))
+        }
+        Phase::Offline if s.has_display() => ("play", t("无头启动", "Start headless")),
         Phase::Offline => ("play", t("启动实例", "Start instance")),
         _ => ("refresh", phase.title(t)),
     };
@@ -117,7 +121,7 @@ pub(super) fn PowerButton(id: Id) -> Element {
         button {
             class: "btn primary",
             class: if phase == Phase::Online { "shutdown" },
-            disabled: !s.unlocked() || instance.power().is_none(),
+            disabled: !s.available(id) || instance.power().is_none(),
             onclick: move |_| d.power(id),
             if phase.transitional() && (s.pending.is_some() || instance.power().is_none()) {
                 i { class: "spinner" }

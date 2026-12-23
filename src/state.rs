@@ -7,7 +7,7 @@ use crate::{
 };
 use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
-use std::{path::PathBuf, process::Stdio, time::Duration};
+use std::{cell::Cell, path::PathBuf, process::Stdio, rc::Rc, time::Duration};
 use tokio::{io::AsyncWriteExt, process::Command, time::sleep};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +34,15 @@ impl Panel {
     }
 }
 
+#[derive(Clone)]
+struct Request {
+    revision: u64,
+    root: Option<PathBuf>,
+    id: Option<Id>,
+    selection: Option<Id>,
+    canceled: Rc<Cell<bool>>,
+}
+
 pub struct State {
     pub prefs: Preferences,
     file: Option<PathBuf>,
@@ -53,6 +62,8 @@ pub struct State {
     notice_id: u64,
     // Reject stale responses after a workspace switch or completed write.
     revision: u64,
+    // A dismissed wait can still own an in-flight command for this root and slot.
+    requests: Vec<Request>,
 }
 
 impl State {
@@ -81,6 +92,7 @@ impl State {
             notice: None,
             notice_id: 0,
             revision: 0,
+            requests: Vec::new(),
         }
     }
     pub fn tr(&self) -> Translate {
@@ -99,6 +111,67 @@ impl State {
     }
     pub fn unlocked(&self) -> bool {
         self.pending.is_none() && self.fault.is_none() && !self.connecting
+    }
+    pub fn has_display(&self) -> bool {
+        self.manager.as_ref().is_some_and(|m| m.window_supported)
+    }
+    fn root(&self) -> Option<&PathBuf> {
+        self.manager.as_ref().map(|m| &m.root)
+    }
+    pub fn available(&self, id: Id) -> bool {
+        self.unlocked()
+            && !self
+                .requests
+                .iter()
+                .any(|r| r.root.as_ref() == self.root() && r.id.is_none_or(|slot| slot == id))
+    }
+    fn begin(&mut self, action: &Action) -> Option<Request> {
+        if !self.unlocked()
+            || action.id().is_some_and(|id| !self.available(id))
+            || (action.needs_display() && !self.has_display())
+            || !self.inventory.permits(action)
+            || (matches!(action, Action::Create(_)) && !self.new_enabled())
+        {
+            return None;
+        }
+        self.invalidate();
+        let request = Request {
+            revision: self.revision,
+            root: self.root().cloned(),
+            id: action.id(),
+            selection: self.prefs.selected,
+            canceled: Rc::default(),
+        };
+        self.requests.push(request.clone());
+        self.pending = Some(action.clone());
+        self.notice = None;
+        Some(request)
+    }
+    fn cancel(&mut self) -> bool {
+        if self.demo() || !self.pending.as_ref().is_some_and(Action::observes_boot) {
+            return false;
+        }
+        let Some(request) = self.requests.iter().find(|r| r.revision == self.revision) else {
+            return false;
+        };
+        request.canceled.set(true);
+        self.pending = None;
+        self.panel = None;
+        self.invalidate();
+        true
+    }
+    fn finish(&mut self, request: &Request) -> bool {
+        self.requests.retain(|r| r.revision != request.revision);
+        if request.canceled.get()
+            || request.revision != self.revision
+            || request.root.as_ref() != self.root()
+            || self.pending.as_ref().map(Action::id) != Some(request.id)
+        {
+            return false;
+        }
+        self.pending = None;
+        self.invalidate();
+        true
     }
     pub fn refresh_seconds(&self) -> Option<u64> {
         if self.demo() || self.connecting {
@@ -141,6 +214,8 @@ impl State {
     pub fn status_of(&self, i: &Instance) -> Phase {
         match self.pending.as_ref().filter(|p| p.id() == Some(i.index)) {
             Some(Action::Start(_)) => Phase::Starting,
+            Some(Action::Open(_)) if !i.running => Phase::Starting,
+            Some(Action::Open(_) | Action::Settings(_) | Action::Window(_, _)) => i.phase(),
             Some(Action::Stop(_)) => Phase::Stopping,
             Some(Action::Resume(_)) => Phase::Creating,
             Some(_) => Phase::Busy,
@@ -269,6 +344,10 @@ impl Desk {
         if let Some(action) = i.power() {
             if matches!(action, Action::Stop(_)) {
                 self.show(Panel::Confirm(i, action));
+            } else if matches!(action, Action::Start(_))
+                && self.0.peek().start_mode() == StartMode::Windowed
+            {
+                self.run(Action::Open(id));
             } else {
                 self.run(action);
             }
@@ -348,7 +427,7 @@ impl Desk {
             let result = if version {
                 manager.connect(t).await.map(|(v, list)| (Some(v), list))
             } else {
-                manager.list(t).await.map(|list| (None, list))
+                manager.refresh(t).await.map(|list| (None, list))
             };
             let mut s = self.0.write();
             if s.revision != rev {
@@ -357,8 +436,8 @@ impl Desk {
             s.loading = false;
             match result {
                 Ok((ver, list)) => {
+                    s.manager = Some(manager);
                     if let Some(v) = ver {
-                        s.manager = Some(manager);
                         s.version = v;
                     }
                     s.replace_list(list);
@@ -400,26 +479,26 @@ impl Desk {
             s.usage = Some(usage);
         });
     }
+    pub fn cancel_wait(mut self) {
+        let mut s = self.0.write();
+        if !s.cancel() {
+            return;
+        }
+        let t = s.tr();
+        drop(s);
+        self.toast(
+            false,
+            t(
+                "已取消等待。已发出的操作可能仍在进行。",
+                "Stopped waiting. A dispatched operation may still be running.",
+            ),
+        );
+        self.refresh(false);
+    }
+
     pub fn run(mut self, action: Action) {
-        let (manager, before, mode, t) = {
+        let (mut manager, before, request, t) = {
             let mut s = self.0.write();
-            if !s.unlocked() {
-                return;
-            }
-            let t = s.tr();
-            if !s.inventory.permits(&action)
-                || (matches!(action, Action::Create(_)) && !s.new_enabled())
-            {
-                drop(s);
-                self.toast(
-                    true,
-                    t(
-                        "状态已变化，请刷新后重试。",
-                        "State changed. Refresh and try again.",
-                    ),
-                );
-                return;
-            }
             let before = s
                 .panel
                 .as_ref()
@@ -429,72 +508,99 @@ impl Desk {
             if before.as_ref().map(|i| i.index) != action.id() {
                 return;
             }
-            s.pending = Some(action.clone());
-            s.notice = None;
-            (s.manager.clone(), before, s.prefs.start_mode, t)
+            let Some(request) = s.begin(&action) else {
+                return;
+            };
+            (s.manager.clone(), before, request, s.tr())
         };
         spawn_forever(async move {
-            let outcome = if let Some(m) = &manager {
-                m.apply(&action, before.as_ref(), mode, t).await
+            let (outcome, list) = if let Some(m) = &mut manager {
+                let (out, list) = m
+                    .perform(&action, before.as_ref(), &request.canceled, t)
+                    .await;
+                (out, Some(list))
             } else {
                 sleep(Duration::from_millis(520)).await;
-                demo::apply(&mut self.0.write().inventory, &action, t)
-            };
-            let (msg, error, rescan) = {
                 let mut s = self.0.write();
-                s.pending = None;
-                s.invalidate();
-                let mut rescan = s.page == Page::Environment;
-                match outcome {
-                    Ok(out) => {
-                        s.panel = None;
-                        if matches!(action, Action::Create(_)) {
-                            s.page = Page::Home;
-                            rescan = false;
-                        }
-                        if let Action::Delete(id) = action {
-                            // Do not let a deleted ID become selected again when
-                            // another device eventually occupies the same slot.
-                            s.inventory.instances.retain(|row| row.index != id);
-                            s.prefs.selected = s.current().map(|i| i.index);
-                        } else if let Some(id) = out.selected {
-                            s.prefs.selected = Some(id);
-                        }
-                        if manager.is_none() {
-                            s.prefs.selected = s.current().map(|i| i.index);
-                            (
-                                t(
-                                    "已更新演示实例，未操作本机。",
-                                    "Demo updated. Your Mac was not changed.",
-                                )
-                                .to_owned(),
-                                false,
-                                rescan,
-                            )
-                        } else {
-                            s.save();
-                            (action.success(t, out.next_boot).to_owned(), false, rescan)
-                        }
+                if s.revision != request.revision || !s.demo() {
+                    s.finish(&request);
+                    return;
+                }
+                (demo::apply(&mut s.inventory, &action, t), None)
+            };
+            let mut s = self.0.write();
+            if !s.finish(&request) {
+                // A different root may have the same instance number. Never
+                // restore the old selection, capability, receipt or inventory.
+                let refresh = request.root.as_ref() == s.root() && s.pending.is_none();
+                drop(s);
+                if refresh {
+                    self.refresh(false);
+                }
+                return;
+            }
+            let keep_selection = s.prefs.selected != request.selection;
+            if let Some(list) = list {
+                s.manager = manager;
+                match list {
+                    Ok(list) => s.replace_list(list),
+                    Err(e) => s.fault = Some(e),
+                }
+            }
+            let (error, message) = match outcome {
+                Ok(out) => {
+                    s.panel = None;
+                    if matches!(action, Action::Create(_)) {
+                        s.page = Page::Home;
                     }
-                    Err(err) => (err, true, rescan),
+                    if matches!(action, Action::Delete(_)) {
+                        s.prefs.selected = s.current().map(|i| i.index);
+                    } else if !keep_selection && let Some(id) = out.selected {
+                        s.prefs.selected = Some(id);
+                    }
+                    if s.demo() {
+                        (
+                            false,
+                            t(
+                                "已更新演示实例，未操作本机。",
+                                "Demo updated. Your Mac was not changed.",
+                            )
+                            .to_owned(),
+                        )
+                    } else {
+                        s.save();
+                        let (error, text) = out.feedback(&action, t);
+                        (error, text.to_owned())
+                    }
+                }
+                Err(err) => {
+                    if action.observes_boot() {
+                        s.panel = None;
+                    }
+                    (true, err)
                 }
             };
-            self.toast(error, msg);
-            self.refresh(false);
-            if rescan {
+            let scan =
+                !s.demo() && (s.page == Page::Environment || s.inventory.instances.is_empty());
+            drop(s);
+            self.toast(error, message);
+            if scan {
                 self.scan();
             }
         });
     }
     pub fn pick_apk(self, instance: Instance) {
         let t = self.0.peek().tr();
+        let revision = self.0.peek().revision;
         spawn_forever(async move {
             let file = rfd::AsyncFileDialog::new()
                 .set_title(t("选择要安装的 APK", "Select APK to install"))
                 .add_filter("Android APK", &["apk"])
                 .pick_file()
                 .await;
-            if let Some(file) = file {
+            if let Some(file) = file
+                && self.0.peek().revision == revision
+            {
                 let action = Action::Install(instance.index, file.path().to_path_buf());
                 self.show(Panel::Confirm(instance, action));
             }
@@ -504,6 +610,7 @@ impl Desk {
         spawn_forever(async move {
             if !path.is_dir()
                 || !Command::new("/usr/bin/open")
+                    .env_remove("MODAVD_NEXT_PEER_MANIFEST")
                     .arg("--")
                     .arg(path)
                     .status()
@@ -526,6 +633,7 @@ impl Desk {
         spawn_forever(async move {
             let result = async {
                 let mut child = Command::new("/usr/bin/pbcopy")
+                    .env_remove("MODAVD_NEXT_PEER_MANIFEST")
                     .stdin(Stdio::piped())
                     .spawn()?;
                 child
@@ -543,5 +651,65 @@ impl Desk {
                 self.toast(true, t("无法写入剪贴板。", "Unable to write to clipboard."));
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn connected(root: &str) -> State {
+        let mut state = State::new(Launch {
+            prefs: Preferences::default(),
+            file: None,
+        });
+        let mut manager = Manager::new(root.into());
+        manager.window_supported = true;
+        state.manager = Some(manager);
+        state.prefs.selected = Some(2);
+        state
+    }
+
+    #[test]
+    fn canceled_wait_keeps_the_slot_until_its_cli_returns() {
+        let mut s = connected("A");
+        let request = s.begin(&Action::Open(2)).unwrap();
+        assert!(s.begin(&Action::Open(2)).is_none());
+        assert!(s.cancel());
+        assert!(request.canceled.get());
+        assert!(!s.available(2));
+        assert!(s.available(1));
+        assert!(s.begin(&Action::Open(2)).is_none());
+        assert!(!s.finish(&request));
+        assert!(s.available(2));
+        let retry = s.begin(&Action::Open(2)).unwrap();
+        assert!(s.finish(&retry));
+        assert!(!s.finish(&retry));
+    }
+
+    #[test]
+    fn late_completion_cannot_clear_a_request_for_the_same_number_in_another_root() {
+        let mut s = connected("A");
+        let old = s.begin(&Action::Open(2)).unwrap();
+        assert!(s.cancel());
+        s.invalidate();
+        s.manager = connected("B").manager;
+        let active = s.begin(&Action::Open(2)).unwrap();
+        assert!(!s.finish(&old));
+        assert_eq!(s.pending, Some(Action::Open(2)));
+        assert_eq!(s.revision, active.revision);
+        assert!(s.finish(&active));
+    }
+
+    #[test]
+    fn unavailable_display_never_turns_an_open_request_into_a_boot() {
+        let mut s = connected("A");
+        s.manager.as_mut().unwrap().window_supported = false;
+        assert!(s.begin(&Action::Open(1)).is_none());
+        assert!(s.begin(&Action::Settings(2)).is_none());
+        assert_eq!(s.start_mode(), StartMode::Headless);
+        let request = s.begin(&Action::Start(1)).unwrap();
+        assert!(s.finish(&request));
+        assert!(s.begin(&Action::Stop(2)).is_some());
     }
 }

@@ -24,51 +24,51 @@ pub fn Overlay(panel: Panel) -> Element {
     let wide = matches!(&panel, Panel::Preview(_));
     let compact = matches!(&panel, Panel::Confirm(_, _));
     rsx! {
-            dialog {
-                class: "sheet",
-                class: if wide { "wide" },
-                class: if compact { "compact" },
-                id: "sheet",
-                aria_labelledby: "sheet-title",
-                onmounted: move |_| {
-                    // Native focus trapping, top layer, and focus restoration.
-                    let _ = document::eval(
-                        "const sheet=document.getElementById('sheet'); if(sheet){sheet.addEventListener('cancel',e=>e.preventDefault());sheet.showModal()}",
-                    );
-                },
-                div { class: "sheet-head",
-                    div { class: "sheet-title",
-                        h2 { id: "sheet-title", "{title}" }
-    if let Some(i) = panel.instance() {
-                            span { class: "sheet-id", "{i.name}" }
-                        }
-                    }
-                    button {
-                        class: "square",
-                        title: t("关闭  Esc", "Close  Esc"),
-                        aria_label: t("关闭面板", "Close dialog"),
-                        disabled: busy,
-                        onclick: move |_| d.close(),
-                        Icon { name: "close" }
+        dialog {
+            class: "sheet",
+            class: if wide { "wide" },
+            class: if compact { "compact" },
+            id: "sheet",
+            aria_labelledby: "sheet-title",
+            onmounted: move |_| {
+                // Native focus trapping, top layer, and focus restoration.
+                let _ = document::eval(
+                    "const sheet=document.getElementById('sheet'); if(sheet){sheet.addEventListener('cancel',e=>e.preventDefault());sheet.showModal()}",
+                );
+            },
+            div { class: "sheet-head",
+                div { class: "sheet-title",
+                    h2 { id: "sheet-title", "{title}" }
+                    if let Some(i) = panel.instance() {
+                        span { class: "sheet-id", "{i.name}" }
                     }
                 }
-                match panel {
-                    Panel::Editor(original) => rsx! {
-                        Editor { original }
-                    },
-                    Panel::Details(instance) => rsx! {
-                        Details { instance }
-                    },
-                    Panel::Preview(instance) => rsx! {
-                        Preview { instance }
-                    },
-                    Panel::Confirm(instance, action) => rsx! {
-                        Confirm { instance, action }
-                    },
+                button {
+                    class: "square",
+                    title: t("关闭  Esc", "Close  Esc"),
+                    aria_label: t("关闭面板", "Close dialog"),
+                    disabled: busy,
+                    onclick: move |_| d.close(),
+                    Icon { name: "close" }
                 }
-                Notice {}
             }
+            match panel {
+                Panel::Editor(original) => rsx! {
+                    Editor { original }
+                },
+                Panel::Details(instance) => rsx! {
+                    Details { instance }
+                },
+                Panel::Preview(instance) => rsx! {
+                    Preview { instance }
+                },
+                Panel::Confirm(instance, action) => rsx! {
+                    Confirm { instance, action }
+                },
+            }
+            Notice {}
         }
+    }
 }
 
 #[component]
@@ -269,6 +269,13 @@ fn Editor(original: Option<Instance>) -> Element {
                     Icon { name: "info" }
                     "{hint}"
                 }
+                if s.has_display() && p.orientation == "portrait" {
+                    p { class: "hint full",
+                        Icon { name: "view" }
+                        {t("独立窗口可能横向显示竖屏内容。需要正向显示时请选择横屏。",
+                           "Portrait content may appear sideways in the independent window. Use landscape to keep it upright.")}
+                    }
+                }
                 if let Some(job) = &s.pending {
                     Progress { action: job.clone() }
                 }
@@ -389,11 +396,20 @@ fn Confirm(instance: Instance, action: Action) -> Element {
             }
         }
         div { class: "sheet-actions",
-            button {
-                class: "text-btn",
-                disabled: busy,
-                onclick: move |_| d.close(),
-                {t("取消", "Cancel")}
+            if busy && action.observes_boot() && !s.demo() {
+                button {
+                    class: "text-btn",
+                    onclick: move |_| d.cancel_wait(),
+                    title: t("停止等待，已发出的操作由管理器继续处理", "Stop waiting. Manager finishes dispatched work."),
+                    {t("取消等待", "Stop waiting")}
+                }
+            } else {
+                button {
+                    class: "text-btn",
+                    disabled: busy,
+                    onclick: move |_| d.close(),
+                    {t("取消", "Cancel")}
+                }
             }
             button {
                 class: if destructive { "btn danger" } else { "btn primary" },
@@ -437,7 +453,6 @@ fn Details(instance: Instance) -> Element {
     let dpi = p.density_label(t);
     let orientation = p.orientation_label(t);
     let storage = p.storage_label(t);
-    let mode = i.mode(s.start_mode());
     rsx! {
         div { class: "sheet-body detail",
             div { class: "detail-title",
@@ -453,7 +468,7 @@ fn Details(instance: Instance) -> Element {
                     dd {
                         "{i.name}  ·  {i.engine_label()}"
                         if i.supported() {
-                            "  ·  {mode.label(t)}"
+                            "  ·  {i.mode_label(s.start_mode(),t)}"
                         }
                     }
                 }

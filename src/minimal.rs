@@ -1,4 +1,9 @@
-use crate::{controls::*, home, model::*, state::*};
+use crate::{
+    controls::*,
+    home,
+    model::{Action, *},
+    state::*,
+};
 use dioxus::prelude::*;
 
 #[component]
@@ -108,6 +113,11 @@ fn Inspector(instance: Instance) -> Element {
     let details = i.clone();
     let shot = i.clone();
     let live = phase == Phase::Online && i.supported() && !s.demo();
+    let id = i.index;
+    let windowed = s.has_display() && i.supported();
+    let disabled = !s.available(id);
+    let alternate = s.start_mode() == StartMode::Windowed;
+    let alternate_icon = if alternate { "play" } else { "view" };
     let cpu = match p.cpu {
         0 => "—".into(),
         1 => t("1 核", "1 core").to_owned(),
@@ -141,7 +151,7 @@ fn Inspector(instance: Instance) -> Element {
                         if i.supported() {
                             span { "Android 17" }
                             span { "{i.engine_label()}" }
-                            span { title: mode.description(t), {mode.label(t)} }
+                            span { title: mode.description(t), {i.mode_label(s.start_mode(),t)} }
                         } else {
                             span { "{i.engine_label()}" }
                             span { {t("仅查看", "Read only")} }
@@ -149,10 +159,28 @@ fn Inspector(instance: Instance) -> Element {
                     }
                 }
                 div { class: "device-actions",
-                    if live {
+                    if windowed && live {
+                        button {
+                            class: "btn primary",
+                            disabled,
+                            onclick: move |_| d.run(Action::Open(id)),
+                            Icon { name: "view" }
+                            if i.window { {t("唤起窗口", "Bring forward")} }
+                            else { {t("打开窗口", "Open window")} }
+                        }
+                    } else if windowed && phase == Phase::Offline {
                         button {
                             class: "btn secondary",
-                            disabled: !s.unlocked(),
+                            disabled,
+                            onclick: move |_| d.run(if alternate {Action::Start(id)} else {Action::Open(id)}),
+                            Icon { name: alternate_icon }
+                            if alternate { {t("无头启动", "Start headless")} }
+                            else { {t("启动并开窗", "Start in window")} }
+                        }
+                    } else if live {
+                        button {
+                            class: "btn secondary",
+                            disabled,
                             onclick: move |_| d.show(Panel::Preview(shot.clone())),
                             Icon { name: "view" }
                             {t("查看画面", "Screenshot")}
@@ -160,6 +188,9 @@ fn Inspector(instance: Instance) -> Element {
                     }
                     home::PowerButton { id: i.index }
                 }
+            }
+            if live && windowed {
+                WindowTools { id, attached: i.window }
             }
             if phase == Phase::Failed && !i.creation_error.is_empty() {
                 p { class: "issue", "{i.creation_error}" }
@@ -169,7 +200,7 @@ fn Inspector(instance: Instance) -> Element {
                 if i.can_edit() {
                     button {
                         class: "link",
-                        disabled: !s.unlocked(),
+                        disabled,
                         onclick: move |_| d.show(Panel::Editor(Some(edit.clone()))),
                         Icon { name: "tune" }
                         {t("配置", "Configure")}
@@ -199,6 +230,56 @@ fn Inspector(instance: Instance) -> Element {
                     span { "ADB  {i.adb_address}" }
                 }
                 Icon { name: "next" }
+            }
+        }
+    }
+}
+
+#[component]
+fn WindowTools(id: Id, attached: bool) -> Element {
+    let d = desk();
+    let s = d.0.read();
+    let t = s.tr();
+    let disabled = !s.available(id);
+    let Some(instance) = s.inventory.get(id).cloned() else {
+        return rsx! {};
+    };
+    rsx! {
+        div { class: "window-tools", role: "group", aria_label: t("独立窗口", "Independent window"),
+            if attached {
+                div { class: "window-controls",
+                    for command in [WindowCommand::Show, WindowCommand::Hide, WindowCommand::Detach] {
+                        button {
+                            disabled,
+                            title: match command {
+                                WindowCommand::Show => t("显示独立窗口", "Show the independent window"),
+                                WindowCommand::Hide => t("隐藏窗口并保持连接", "Hide and keep the window attached"),
+                                WindowCommand::Detach => t("关闭窗口，Android 继续运行", "Close the window and leave Android running"),
+                            },
+                            onclick: move |_| d.run(Action::Window(id,command)),
+                            Icon { name: command.argument() }
+                            {command.label(t)}
+                        }
+                    }
+                }
+            } else {
+                span { class: "headless-note", {t("可直接开窗，无需重启", "Open a window without restarting")} }
+            }
+            div { class: "guest-controls",
+                button {
+                    disabled,
+                    onclick: move |_| d.run(Action::Settings(id)),
+                    title: t("在独立窗口中打开 Android 设置", "Open Android Settings in a window"),
+                    Icon { name: "gear" }
+                    {t("Android 设置", "Android Settings")}
+                }
+                button {
+                    disabled,
+                    title: t("查看只读截图", "View a still screenshot"),
+                    onclick: move |_| d.show(Panel::Preview(instance.clone())),
+                    Icon { name: "camera" }
+                    {t("截图", "Screenshot")}
+                }
             }
         }
     }

@@ -30,8 +30,8 @@ impl Preferences {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StartMode {
-    #[default]
     Headless,
+    #[default]
     Windowed,
 }
 
@@ -50,8 +50,8 @@ impl StartMode {
                 "Android runs in the background. Open details for screenshots after startup.",
             ),
             Self::Windowed => t(
-                "Android 在独立窗口中运行。",
-                "Android runs in its own window.",
+                "窗口可独立使用。隐藏不解除连接，关闭窗口不关机。",
+                "The independent window stays attached when hidden. Closing it leaves Android running.",
             ),
         }
     }
@@ -139,7 +139,6 @@ pub struct Instance {
     pub title: String,
     pub status: String,
     pub running: bool,
-    #[serde(default)]
     pub window: bool,
     #[serde(default)]
     pub engine: String,
@@ -206,6 +205,15 @@ impl Phase {
 }
 
 impl Instance {
+    pub fn mode_label(&self, preferred: StartMode, t: Translate) -> &'static str {
+        if self.running && self.window {
+            // The grant survives hiding and a stream reconnect.
+            t("窗口已连接", "Window attached")
+        } else {
+            self.mode(preferred).label(t)
+        }
+    }
+
     pub fn mode(&self, next_boot: StartMode) -> StartMode {
         if self.running {
             if self.window {
@@ -321,10 +329,17 @@ impl Inventory {
     }
     pub fn permits(&self, action: &Action) -> bool {
         match action {
+            Action::Open(id) => self.get(*id).is_some_and(|i| {
+                i.supported()
+                    && (i.phase() == Phase::Online || matches!(i.power(), Some(Action::Start(_))))
+            }),
+            Action::Window(id, _) => self
+                .get(*id)
+                .is_some_and(|i| i.supported() && i.phase() == Phase::Online && i.window),
             Action::Create(form) => self.can_create() && form.valid(),
             Action::Edit(id, form) => form.valid() && self.get(*id).is_some_and(Instance::can_edit),
             Action::Delete(id) => self.get(*id).is_some_and(Instance::can_delete),
-            Action::Install(id, _) => self
+            Action::Settings(id) | Action::Install(id, _) => self
                 .get(*id)
                 .is_some_and(|i| i.supported() && i.phase() == Phase::Online),
             _ => {
@@ -335,6 +350,31 @@ impl Inventory {
                     .as_ref()
                     == Some(action)
             }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowCommand {
+    Show,
+    Hide,
+    Detach,
+}
+
+impl WindowCommand {
+    pub fn argument(self) -> &'static str {
+        match self {
+            Self::Show => "show",
+            Self::Hide => "hide",
+            Self::Detach => "detach",
+        }
+    }
+
+    pub fn label(self, t: Translate) -> &'static str {
+        match self {
+            Self::Show => t("显示", "Show"),
+            Self::Hide => t("隐藏", "Hide"),
+            Self::Detach => t("分离", "Detach"),
         }
     }
 }
@@ -365,6 +405,9 @@ impl Form {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Start(Id),
+    Open(Id),
+    Window(Id, WindowCommand),
+    Settings(Id),
     Stop(Id),
     Create(Form),
     Resume(Id),
@@ -374,9 +417,18 @@ pub enum Action {
 }
 
 impl Action {
+    pub fn needs_display(&self) -> bool {
+        matches!(self, Self::Open(_) | Self::Window(_, _) | Self::Settings(_))
+    }
+    pub fn observes_boot(&self) -> bool {
+        self.needs_display() || matches!(self, Self::Start(_) | Self::Stop(_))
+    }
     pub fn id(&self) -> Option<Id> {
         match self {
             Self::Start(id)
+            | Self::Open(id)
+            | Self::Window(id, _)
+            | Self::Settings(id)
             | Self::Stop(id)
             | Self::Resume(id)
             | Self::Edit(id, _)
@@ -388,6 +440,11 @@ impl Action {
     pub fn pending(&self, t: Translate) -> &'static str {
         match self {
             Self::Start(_) => t("正在开机", "Starting Android"),
+            Self::Open(_) => t("正在连接窗口", "Opening window"),
+            Self::Window(_, WindowCommand::Show) => t("正在显示窗口", "Showing window"),
+            Self::Window(_, WindowCommand::Hide) => t("正在隐藏窗口", "Hiding window"),
+            Self::Window(_, WindowCommand::Detach) => t("正在分离窗口", "Detaching window"),
+            Self::Settings(_) => t("正在打开 Android 设置", "Opening Android Settings"),
             Self::Stop(_) => t("正在同步并关机", "Syncing and stopping"),
             Self::Resume(_) | Self::Create(_) => t("正在初始化实例", "Initializing instance"),
             Self::Edit(_, _) => t("正在保存", "Saving changes"),
@@ -398,6 +455,17 @@ impl Action {
     pub fn success(&self, t: Translate, next_boot: bool) -> &'static str {
         match self {
             Self::Start(_) => t("Android 已就绪", "Android is ready"),
+            Self::Open(_) => t("窗口已连接", "Window attached"),
+            Self::Window(_, WindowCommand::Show) => t("已请求显示窗口", "Window display requested"),
+            Self::Window(_, WindowCommand::Hide) => t(
+                "已隐藏窗口，Android 仍在运行",
+                "Window hidden. Android is still running",
+            ),
+            Self::Window(_, WindowCommand::Detach) => t(
+                "已分离窗口，Android 仍在运行",
+                "Window detached. Android is still running",
+            ),
+            Self::Settings(_) => t("Android 设置已启动", "Android Settings launched"),
             Self::Stop(_) => t("实例已关机", "Instance stopped"),
             Self::Resume(_) | Self::Create(_) => {
                 t("实例已就绪，可以开机", "Instance ready to start")

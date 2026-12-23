@@ -156,6 +156,7 @@ fn InstanceRow(instance: Instance) -> Element {
             (t("继续", "Resume"), "refresh")
         }
         Phase::Failed => (t("重试", "Retry"), "refresh"),
+        Phase::Offline if s.start_mode() == StartMode::Windowed => (t("开窗", "Window"), "view"),
         Phase::Offline => (t("开机", "Start"), "play"),
         _ => (phase.title(t), "refresh"),
     };
@@ -172,7 +173,7 @@ fn InstanceRow(instance: Instance) -> Element {
                         small {
                             "{id:02}  /  {i.engine_label()}"
                             if i.supported() && (i.window || s.manager.as_ref().is_some_and(|m| m.window_supported)) {
-                                "  ·  {i.mode(s.start_mode()).label(t)}"
+                                "  ·  {i.mode_label(s.start_mode(),t)}"
                             }
                         }
                     }
@@ -198,7 +199,7 @@ fn InstanceRow(instance: Instance) -> Element {
                         button {
                             class: "btn primary row-power",
                             class: if phase == Phase::Online { "shutdown" },
-                            disabled: !s.unlocked() || i.power().is_none(),
+                            disabled: !s.available(id) || i.power().is_none(),
                             onclick: move |_| d.power(id),
                             Icon { name: icon }
                             "{power}"
@@ -595,7 +596,7 @@ pub fn PreferencesPage() -> Element {
                             i {}
                         }
                     }
-                    if s.manager.as_ref().is_some_and(|m| m.window_supported) {
+                    if s.has_display() {
                         div { class: "setting",
                             strong { {t("默认启动方式", "Start mode")} }
                             div { class: "segmented", role: "group", aria_label: t("默认启动方式", "Start mode"),
@@ -610,13 +611,18 @@ pub fn PreferencesPage() -> Element {
                                 }
                             }
                         }
+                    } else if !s.demo() {
+                        p { class: "hint",
+                            Icon { name: "info" }
+                            {t("当前未检测到可用的窗口绑定，仍可无头运行和截图。","No verified window binding. Headless mode and screenshots remain available.")}
+                        }
                     }
                     p { class: "hint",
                         Icon { name: "info" }
                         {
                             t(
-                                "退出管理器后，已开机的实例仍会运行。",
-                                "Quitting Manager leaves running instances on.",
+                                "退出管理器后，已开机的实例和独立窗口仍可使用。",
+                                "Devices and independent windows stay active when you quit Manager.",
                             )
                         }
                     }

@@ -16,7 +16,7 @@
   --focus: #3e85e7;
   --gutter: clamp(28px, 4vw, 65px);
   --ui: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
-  --row: clamp(42px, 6.8vh, 60px);
+  --row: clamp(40px, 6vh, 60px);
   --radius: 10px;
   font: 14px/1.45 var(--ui);
   font-variant-numeric: tabular-nums;
@@ -410,7 +410,7 @@
   overflow-wrap: anywhere;
 }
 .device-title p span + span:before {
-  content: "·";
+  content: "\00b7";
   margin-right: 10px;
 }
 .device-actions {
@@ -793,5 +793,79 @@
   }
   .minimal .workspace h3 {
     margin-bottom: 5px;
+  }
+}
+
+/* Window controls stay in place while a window is hidden or reconnecting. */
+.device-summary:has(+ .window-tools) {
+  margin-bottom: 16px;
+}
+.window-tools,
+.window-controls,
+.guest-controls {
+  display: flex;
+  align-items: center;
+}
+.window-tools {
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: clamp(14px, 2.6vh, 26px);
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.window-tools button {
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 510;
+  color: var(--ink2);
+  height: 33px;
+  padding: 0 clamp(8px, 1vw, 14px);
+  border-radius: 6px;
+}
+.window-tools button:hover:not(:disabled) {
+  color: var(--blue);
+  background: var(--tint);
+}
+.window-tools .icon {
+  width: 16px;
+  height: 16px;
+}
+.guest-controls {
+  margin-left: auto;
+}
+.headless-note {
+  font-size: 13px;
+  color: var(--muted);
+  margin-inline: 12px;
+}
+@media (max-width: 1000px) {
+  .minimal .device-actions .btn {
+    padding-inline: 12px;
+    min-width: 94px;
+  }
+  .window-tools button {
+    padding-inline: 7px;
+  }
+}
+@media (max-height: 690px) {
+  .device-summary:has(+ .window-tools),
+  .window-tools {
+    margin-bottom: 9px;
+  }
+  .window-tools {
+    padding-block: 3px;
+  }
+}
+@media (max-height: 645px) {
+  .inspector:has(.window-tools) {
+    --row: 36px;
+    padding-block: 14px;
+  }
+  .inspector:has(.window-tools) .specs + .spec-heading,
+  .inspector:has(.window-tools) .open-details {
+    margin-top: 10px;
   }
 }

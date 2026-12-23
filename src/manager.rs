@@ -1,67 +1,63 @@
 use crate::model::*;
 use base64::{Engine as _, prelude::BASE64_STANDARD};
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::{
-    ffi::OsString,
+    cell::Cell,
+    ffi::{OsStr, OsString},
+    fs,
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
 };
 use tokio::{io::AsyncReadExt, process::Command, time::timeout};
 
-#[derive(Clone, Debug)]
+mod protocol;
+pub use protocol::Outcome;
+use protocol::{SETTINGS, Status, decode, outcome, timed_out};
+
+const LABEL_ENV: &str = "MODAVD_NEXT_PEER_MANIFEST";
+const PREVIEW_BYTES: usize = 20 * 1024 * 1024;
+
+#[derive(Clone)]
 pub struct Manager {
     pub root: PathBuf,
     program: PathBuf,
+    workspace_identity: Option<(u64, u64)>,
+    cli_identity: Option<(u64, u64)>,
     pub window_supported: bool,
 }
 
-#[derive(Debug, Deserialize)]
-struct Envelope {
-    ok: bool,
-    data: Option<Value>,
-    error: Option<Failure>,
+fn identity(path: &Path, directory: bool) -> Option<(u64, u64)> {
+    let st = fs::symlink_metadata(path).ok()?;
+    (if directory { st.is_dir() } else { st.is_file() }).then(|| (st.dev(), st.ino()))
 }
 
-#[derive(Debug, Deserialize)]
-struct Failure {
-    code: String,
-    message: String,
-    #[serde(default)]
-    advice: String,
+fn workspace(path: &Path) -> bool {
+    path.is_absolute()
+        && path.canonicalize().ok().as_deref() == Some(path)
+        && !path
+            .ancestors()
+            .any(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("app")))
+        && (path.join("mas-avd.json").is_file() || path.join("sdk").is_dir())
 }
 
-pub struct Outcome {
-    pub selected: Option<Id>,
-    pub next_boot: bool,
-}
-
-fn decode<T: DeserializeOwned>(bytes: &[u8], success: bool, t: Translate) -> Result<T, String> {
-    let malformed = t(
-        "管理器返回的数据无法识别，请检查随附的命令行版本。",
-        "Invalid response. Check the bundled Manager version.",
-    );
-    let response: Envelope = serde_json::from_slice(bytes).map_err(|_| malformed)?;
-    if !response.ok || !success {
-        let Some(err) = response.error else {
-            return Err(malformed.into());
-        };
-        return Err([err.message, err.advice, err.code]
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n"));
+fn bind(cmd: &mut Command, label: Option<&OsStr>, development: bool) {
+    // The Manager resolves this constant against its own executable and
+    // verifies both peers. Never let a workspace or inherited path override it.
+    cmd.env_remove("MODAVD_ROOT")
+        .env("MODAVD_NEXT_DISPLAY", "NextDisplay.app")
+        .env_remove(LABEL_ENV);
+    if development
+        && let Some(label) = label.and_then(OsStr::to_str)
+        && label.len() == 16
+        && label.bytes().all(|b| matches!(b, b'0'..=b'9'|b'a'..=b'f'))
+    {
+        cmd.env(LABEL_ENV, label);
     }
-    serde_json::from_value(response.data.ok_or(malformed)?).map_err(|_| malformed.into())
 }
 
-pub fn is_workspace(path: &Path) -> bool {
-    path.is_dir() && (path.join("mas-avd.json").is_file() || path.join("sdk").is_dir())
-}
-
-// The CLI intentionally parses unsupported switches to explain errors. Only
-// options advertised for "start" apply to this host. Ignore translated prose.
 fn advertises_window(help: &Value) -> bool {
     help["commands"].as_array().is_some_and(|commands| {
         commands.iter().any(|cmd| {
@@ -75,12 +71,18 @@ fn advertises_window(help: &Value) -> bool {
 
 impl Manager {
     pub fn new(root: PathBuf) -> Self {
-        // Never run a binary from the selected data folder.
         let program = std::env::current_exe()
-            .expect("Application path")
-            .with_file_name("modavd");
+            .and_then(fs::canonicalize)
+            .map(|ui| ui.with_file_name("modavd"))
+            .unwrap_or_default();
+        Self::at(root, program)
+    }
+
+    fn at(root: PathBuf, program: PathBuf) -> Self {
         let root = root.canonicalize().unwrap_or(root);
         Self {
+            workspace_identity: identity(&root, true),
+            cli_identity: identity(&program, false),
             root,
             program,
             window_supported: false,
@@ -88,54 +90,59 @@ impl Manager {
     }
 
     fn command(&self, t: Translate) -> Result<Command, String> {
-        if !is_workspace(&self.root) {
+        if !workspace(&self.root)
+            || self.workspace_identity.is_none()
+            || identity(&self.root, true) != self.workspace_identity
+        {
             return Err(t(
-                "未找到工作区，请选择包含 mas-avd.json 或 sdk 的 ModAVD 目录。",
-                "Choose a ModAVD folder containing mas-avd.json or sdk.",
+                "未找到可信的工作区，请重新选择 ModAVD 目录。",
+                "Choose a trusted ModAVD workspace again.",
+            )
+            .into());
+        }
+        if !self.program.is_absolute()
+            || self.cli_identity.is_none()
+            || identity(&self.program, false) != self.cli_identity
+            || self.program.canonicalize().ok().as_ref() != Some(&self.program)
+        {
+            return Err(t(
+                "随附命令行已变化或缺失，请重新打开完整应用。",
+                "Bundled Manager changed or missing. Reopen the complete app.",
             )
             .into());
         }
         let mut cmd = Command::new(&self.program);
-        cmd.arg("--root")
-            .arg(&self.root)
-            .arg("--quiet")
+        cmd.current_dir(&self.root)
+            .args(["--root", ".", "--quiet", "--json"])
             .stdin(Stdio::null())
+            .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        bind(
+            &mut cmd,
+            std::env::var_os(LABEL_ENV).as_deref(),
+            cfg!(feature = "local-peer"),
+        );
         Ok(cmd)
     }
 
-    async fn run<T: DeserializeOwned>(
-        &self,
-        args: &[OsString],
-        query: bool,
-        t: Translate,
-    ) -> Result<T, String> {
+    async fn run<T: DeserializeOwned>(&self, args: &[OsString], t: Translate) -> Result<T, String> {
         let mut cmd = self.command(t)?;
-        cmd.arg("--json").args(args).kill_on_drop(query);
-        // Stop waiting only on read-only queries. Manager owns the boot,
-        // initialization and synchronized shutdown deadlines.
-        let output = if query {
-            timeout(Duration::from_secs(45), cmd.output())
-                .await
-                .map_err(|_| {
-                    t(
-                        "管理器查询超时，请刷新。",
-                        "Manager query timed out. Refresh to retry.",
-                    )
-                })?
+        let name = args.first().and_then(|s| s.to_str()).unwrap_or_default();
+        let seconds = match name {
+            "help" => 6,
+            "create" => 1500,
+            "start" | "play" => 420,
+            "stop" | "install" | "delete" => 150,
+            "shell" => 25,
+            _ => 45,
+        };
+        let limit = if name == "shell" {
+            PREVIEW_BYTES * 2
         } else {
-            cmd.output().await
-        }
-        .map_err(|e| {
-            format!(
-                "{}\n{e}",
-                t(
-                    "无法启动随附的 modavd，请检查应用是否完整。",
-                    "Cannot run modavd. Check the app bundle."
-                )
-            )
-        })?;
-        decode(&output.stdout, output.status.success(), t)
+            4 * 1024 * 1024
+        };
+        cmd.args(args);
+        execute(cmd, limit, Duration::from_secs(seconds), t).await
     }
 
     pub fn start_mode(&self, preferred: StartMode) -> StartMode {
@@ -148,12 +155,7 @@ impl Manager {
 
     pub async fn connect(&mut self, t: Translate) -> Result<(String, Inventory), String> {
         let version = ["version".into()];
-        let help = ["help".into(), "start".into()];
-        let (data, options) = tokio::join!(
-            self.run::<Value>(&version, true, t),
-            self.run::<Value>(&help, true, t)
-        );
-        let data = data?;
+        let data: Value = self.run(&version, t).await?;
         if data["protocol"] != 2 {
             return Err(t(
                 "管理器协议不兼容，请重新构建应用。",
@@ -161,37 +163,64 @@ impl Manager {
             )
             .into());
         }
-        self.window_supported = options.as_ref().is_ok_and(advertises_window);
-        let version = data["version"].as_str().unwrap_or("—").to_owned();
-        Ok((version, self.list(t).await?))
+        let version = data["version"]
+            .as_str()
+            .filter(|s| {
+                !s.is_empty()
+                    && s.len() <= 40
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b))
+            })
+            .ok_or(t("管理器版本无效。", "Invalid Manager version."))?
+            .to_owned();
+        Ok((version, self.refresh(t).await?))
     }
+
+    pub async fn refresh(&mut self, t: Translate) -> Result<Inventory, String> {
+        let help = ["help".into(), "start".into()];
+        let (options, list) = tokio::join!(self.run::<Value>(&help, t), self.list(t));
+        self.window_supported = options.as_ref().is_ok_and(advertises_window);
+        list
+    }
+
     pub async fn list(&self, t: Translate) -> Result<Inventory, String> {
-        let inventory: Inventory = self.run(&["list".into()], true, t).await?;
-        if self
-            .root
-            .canonicalize()
-            .ok()
-            .as_ref()
-            .is_none_or(|p| Some(p) != Path::new(&inventory.root).canonicalize().ok().as_ref())
+        let inventory: Inventory = self.run(&["list".into()], t).await?;
+        let mut ids = std::collections::HashSet::new();
+        if Path::new(&inventory.root).canonicalize().ok().as_ref() != Some(&self.root)
+            || inventory
+                .instances
+                .iter()
+                .any(|i| !ids.insert(i.index) || (i.window && !i.running))
         {
             return Err(t(
-                "管理器返回的工作区与选择的目录不同。",
-                "Manager reported a different workspace.",
+                "实例列表与工作区不一致，请重新连接。",
+                "Inconsistent workspace inventory. Reconnect to the workspace.",
             )
             .into());
         }
         Ok(inventory)
     }
+
+    async fn status(&self, id: Id, t: Translate) -> Result<Status, String> {
+        let status: Status = self
+            .run(&["status".into(), id.to_string().into()], t)
+            .await?;
+        if status.index != id || (status.window && !status.running) {
+            return Err(t("实例状态不匹配。", "Inconsistent device status.").into());
+        }
+        Ok(status)
+    }
+
     pub async fn check(&self, t: Translate) -> Result<Check, String> {
-        self.run(&["check".into()], true, t).await
+        self.run(&["check".into()], t).await
     }
     pub async fn usage(&self, t: Translate) -> Result<Usage, String> {
-        self.run(&["usage".into()], true, t).await
+        self.run(&["usage".into()], t).await
     }
 
     async fn revalidate(&self, before: &Instance, t: Translate) -> Result<Instance, String> {
         let now: Instance = self
-            .run(&["info".into(), before.index.to_string().into()], true, t)
+            .run(&["info".into(), before.index.to_string().into()], t)
             .await?;
         if before.index != now.index
             || before.name != now.name
@@ -212,13 +241,20 @@ impl Manager {
         Ok(now)
     }
 
-    pub async fn apply(
+    async fn apply(
         &self,
         action: &Action,
         previous: Option<&Instance>,
-        mode: StartMode,
+        canceled: &Cell<bool>,
         t: Translate,
     ) -> Result<Outcome, String> {
+        if action.needs_display() && !self.window_supported {
+            return Err(t(
+                "当前未绑定窗口，可选择无头启动。",
+                "Window unavailable. Headless start is available.",
+            )
+            .into());
+        }
         if let Some(old) = previous {
             let now = self.revalidate(old, t).await?;
             let live = Inventory {
@@ -235,9 +271,39 @@ impl Manager {
         } else if action.id().is_some() {
             return Err(t("找不到该实例。", "Instance not found.").into());
         }
-        let args = arguments(action, previous, self.start_mode(mode));
-        let data: Value = self.run(&args, false, t).await?;
+        if canceled.get() {
+            return Err(t("请求已取消。", "Request canceled.").into());
+        }
+        let args = arguments(action, previous);
+        let data: Value = self.run(&args, t).await?;
         outcome(action, &data, t)
+    }
+
+    // Mutations are never retried here. Even an unsuccessful start may have
+    // booted Android. Read a fresh status and list before publishing any result.
+    pub async fn perform(
+        &mut self,
+        action: &Action,
+        old: Option<&Instance>,
+        canceled: &Cell<bool>,
+        t: Translate,
+    ) -> (Result<Outcome, String>, Result<Inventory, String>) {
+        let mut result = self.apply(action, old, canceled, t).await;
+        let status = match action.id() {
+            Some(id) if action.observes_boot() => Some(self.status(id, t).await),
+            _ => None,
+        };
+        let list = self.refresh(t).await;
+        if result.is_ok()
+            && let Some(status) = status
+        {
+            result = result.and_then(|receipt| {
+                let current = list.as_ref().map_err(Clone::clone)?;
+                status?.confirm(action, current, t)?;
+                Ok(receipt)
+            });
+        }
+        (result, list)
     }
 
     pub async fn screenshot(&self, instance: &Instance, t: Translate) -> Result<String, String> {
@@ -249,93 +315,74 @@ impl Manager {
         if !now.supported() || now.phase() != Phase::Online {
             return Err(error.into());
         }
-        let mut cmd = self.command(t)?;
-        const LIMIT: u64 = 20 * 1024 * 1024;
-        let read = async {
-            let mut child = cmd
-                .args([
-                    "adb",
-                    &now.index.to_string(),
-                    "--",
-                    "exec-out",
-                    "screencap",
-                    "-p",
-                ])
-                .stdout(Stdio::piped())
-                .kill_on_drop(true)
-                .spawn()
-                .map_err(|_| error)?;
-            let mut bytes = Vec::new();
-            child
-                .stdout
-                .take()
-                .ok_or(error)?
-                .take(LIMIT + 1)
-                .read_to_end(&mut bytes)
-                .await
-                .map_err(|_| error)?;
-            if bytes.len() as u64 > LIMIT
-                || !bytes.starts_with(b"\x89PNG\r\n\x1a\n")
-                || !child.wait().await.map_err(|_| error)?.success()
-            {
-                return Err(error);
-            }
-            Ok(bytes)
-        };
-        let png = timeout(Duration::from_secs(25), read)
-            .await
-            .map_err(|_| error)??;
-        Ok(format!(
-            "data:image/png;base64,{}",
-            BASE64_STANDARD.encode(png)
-        ))
+        // adb passthrough has no JSON envelope. This argument is a fixed guest
+        // command; no title, package name or path can be interpolated into it.
+        let args = [
+            "shell".into(),
+            now.index.to_string().into(),
+            "--timeout".into(),
+            "20".into(),
+            "screencap -p | base64".into(),
+        ];
+        let data: Value = self.run(&args, t).await?;
+        preview(&data).ok_or_else(|| error.to_owned())
     }
 }
 
-fn outcome(action: &Action, data: &Value, t: Translate) -> Result<Outcome, String> {
-    let instance = match action {
-        Action::Start(_) | Action::Edit(_, _) => &data["instance"],
-        _ => data,
-    };
-    let id = serde_json::from_value::<Id>(instance["index"].clone())
-        .ok()
-        .filter(|i| valid_id(*i) && action.id().is_none_or(|old| old == *i))
-        .ok_or(t(
-            "返回的实例编号不正确，请刷新列表。",
-            "Unexpected instance ID. Refresh the list.",
-        ))?;
-    if matches!(action, Action::Stop(_))
-        && data["synced"] != true
-        && data["method"] != "already_offline"
-    {
-        return Err(t(
-            "无法确认数据已同步，请检查运行状态。",
-            "Sync unconfirmed. Check the instance state.",
-        )
-        .into());
+fn preview(data: &Value) -> Option<String> {
+    if data["exit_code"] != 0 {
+        return None;
     }
-    Ok(Outcome {
-        selected: Some(id),
-        next_boot: data["applies_next_boot"] == true,
-    })
+    let encoded: String = data["output"].as_str()?.lines().collect();
+    let png = BASE64_STANDARD.decode(&encoded).ok()?;
+    (png.len() <= PREVIEW_BYTES
+        && png.starts_with(b"\x89PNG\r\n\x1a\n")
+        && png.ends_with(b"IEND\xaeB\x60\x82"))
+    .then(|| format!("data:image/png;base64,{encoded}"))
 }
 
-// Every argument is passed directly to exec. A leading dash or an equals
-// sign in a title cannot become another CLI option.
-fn arguments(action: &Action, previous: Option<&Instance>, mode: StartMode) -> Vec<OsString> {
-    let mut args: Vec<OsString> = match action {
-        Action::Start(i) => {
-            let mut args: Vec<OsString> = vec!["start".into(), i.to_string().into()];
-            // Adopt an unfinished boot as-is. A flag here can request a
-            // different mode than the already-running emulator.
-            if !previous.is_some_and(|i| i.phase() == Phase::Starting) {
-                args.push(match mode {
-                    StartMode::Headless => "--headless".into(),
-                    StartMode::Windowed => "--window".into(),
-                });
-            }
-            args
+async fn execute<T: DeserializeOwned>(
+    mut cmd: Command,
+    limit: usize,
+    deadline: Duration,
+    t: Translate,
+) -> Result<T, String> {
+    // Dropping the wait on timeout/cancellation must not terminate the Manager
+    // in the middle of a boot or sync. The task drains stdout and reaps it.
+    let worker = tokio::spawn(async move {
+        let mut child = cmd.kill_on_drop(false).spawn().ok()?;
+        let mut stdout = child.stdout.take()?.take(limit as u64 + 1);
+        let mut bytes = Vec::new();
+        stdout.read_to_end(&mut bytes).await.ok()?;
+        if bytes.len() > limit {
+            drop(stdout);
+            let _ = child.wait().await;
+            return None;
         }
+        Some((bytes, child.wait().await.ok()?.success()))
+    });
+    let (bytes, ok) = timeout(deadline, worker)
+        .await
+        .map_err(|_| timed_out(t))?
+        .ok()
+        .flatten()
+        .ok_or(t(
+            "无法读取管理器回执，请检查应用是否完整。",
+            "Cannot read the Manager response. Check the app bundle.",
+        ))?;
+    decode(&bytes, ok, t)
+}
+
+fn arguments(action: &Action, previous: Option<&Instance>) -> Vec<OsString> {
+    let mut args: Vec<OsString> = match action {
+        Action::Start(i) => vec!["start".into(), i.to_string().into(), "--headless".into()],
+        Action::Open(i) => vec!["start".into(), i.to_string().into(), "--window".into()],
+        Action::Window(i, command) => vec![
+            "window".into(),
+            i.to_string().into(),
+            command.argument().into(),
+        ],
+        Action::Settings(i) => vec!["play".into(), i.to_string().into(), SETTINGS.into()],
         Action::Stop(i) => vec!["stop".into(), i.to_string().into()],
         Action::Resume(i) => vec!["create".into(), "--resume".into(), i.to_string().into()],
         Action::Delete(i) => vec!["delete".into(), i.to_string().into(), "--yes".into()],

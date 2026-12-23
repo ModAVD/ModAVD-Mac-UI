@@ -38,7 +38,7 @@ fn main() {
         .with_disable_context_menu(true)
         .with_navigation_handler(|_| false)
         .with_custom_head(format!(
-            "<style>{}\n{}\n{}\n{}</style>",
+            "<meta charset=\"utf-8\"><style>{}\n{}\n{}\n{}</style>",
             include_str!("../assets/base.css"),
             include_str!("../assets/home.css"),
             include_str!("../assets/sections.css"),
@@ -281,6 +281,14 @@ fn Footer() -> Element {
                     span { class: "working",
                         i { class: "spinner" }
                         {action.pending(t)}
+                    }
+                    if !s.demo() && action.observes_boot() {
+                        button {
+                            class: "link",
+                            title: t("停止等待，已发出的操作由管理器继续处理", "Stop waiting. Manager finishes dispatched work."),
+                            onclick: move |_| d.cancel_wait(),
+                            {t("取消等待", "Stop waiting")}
+                        }
                     }
                 } else if s.loading && !s.demo() && s.version.is_empty() {
                     span { class: "working",

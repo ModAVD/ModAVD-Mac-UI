@@ -199,7 +199,7 @@ fn preferences_are_private_and_replaced_atomically() {
 fn legacy_settings_migrate_without_losing_the_selected_device() {
     let old = r#"{"english":true,"selected":2,"dark":true,"manual_refresh":true}"#;
     let prefs: Preferences = serde_json::from_str(old).unwrap();
-    assert_eq!(prefs.start_mode, StartMode::Headless);
+    assert_eq!(prefs.start_mode, StartMode::Windowed);
     assert_eq!(prefs.selected, Some(2));
     assert!(prefs.dark && prefs.english && prefs.manual_refresh);
 }
@@ -351,7 +351,7 @@ fn actual_window_state_overrides_defaults() {
         s.prefs.selected = Some(2);
         s.inventory.instances[1].window = true;
     });
-    assert!(live.contains("窗口模式") && !live.contains("无头模式"));
+    assert!(live.contains("窗口已连接") && !live.contains("无头模式"));
     let limited = snapshot(|s| {
         s.prefs.start_mode = StartMode::Windowed;
     });
@@ -368,4 +368,46 @@ fn actual_window_state_overrides_defaults() {
         s.page = crate::state::Page::Preferences;
     });
     assert!(current.contains("显示语言") && !current.contains("默认启动方式"));
+}
+
+#[test]
+fn launchpad_actions_reflect_capability_and_the_grant_not_visibility() {
+    fn connected(s: &mut State) {
+        let mut m = crate::manager::Manager::new("workspace".into());
+        m.window_supported = true;
+        s.manager = Some(m);
+    }
+    let offline = snapshot(connected);
+    assert!(offline.contains("启动并开窗") && offline.contains("无头启动"));
+    let attached = snapshot(|s| {
+        connected(s);
+        s.prefs.selected = Some(2);
+        s.inventory.instances[1].window = true;
+    });
+    for button in [
+        "窗口已连接",
+        "唤起窗口",
+        "关机",
+        "显示",
+        "隐藏",
+        "分离",
+        "Android 设置",
+        "截图",
+    ] {
+        assert!(attached.contains(button));
+    }
+    assert!(!attached.contains("已在前台"));
+    let headless = snapshot(|s| {
+        connected(s);
+        s.prefs.english = true;
+        s.prefs.selected = Some(2);
+    });
+    assert!(headless.contains("Open window") && headless.contains("Android Settings"));
+    assert!(!headless.contains("window-controls"));
+    let fallback = snapshot(|s| {
+        s.manager = Some(crate::manager::Manager::new("workspace".into()));
+        s.prefs.selected = Some(2);
+    });
+    assert!(fallback.contains("查看画面") && fallback.contains("关机"));
+    assert!(!fallback.contains("打开窗口") && !fallback.contains("Android 设置"));
 }
