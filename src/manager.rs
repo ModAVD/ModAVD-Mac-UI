@@ -69,11 +69,23 @@ fn advertises_window(help: &Value) -> bool {
     })
 }
 
+fn bundled_cli(ui: &Path) -> PathBuf {
+    if cfg!(feature = "local-peer") {
+        // The development bundle seals both signed peers as resources.
+        ui.parent()
+            .and_then(Path::parent)
+            .map(|contents| contents.join("Resources/Tools/modavd"))
+            .unwrap_or_default()
+    } else {
+        ui.with_file_name("modavd")
+    }
+}
+
 impl Manager {
     pub fn new(root: PathBuf) -> Self {
         let program = std::env::current_exe()
             .and_then(fs::canonicalize)
-            .map(|ui| ui.with_file_name("modavd"))
+            .map(|ui| bundled_cli(&ui))
             .unwrap_or_default();
         Self::at(root, program)
     }

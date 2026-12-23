@@ -145,10 +145,11 @@ def build(staging, manager, source, identity):
     manifest = json.loads(run("cargo", "metadata", "--format-version", "1", "--locked",
                               "--filter-platform", ARCH, *features, capture=True, env=env))
     bundle = staging / "ModAVD.app"
-    cli, display, ui = session.products(bundle)
+    cli, display, ui = session.products(bundle, not identity)
     resources = bundle / "Contents/Resources"
-    cli.parent.mkdir(parents=True)
+    ui.parent.mkdir(parents=True)
     resources.mkdir()
+    cli.parent.mkdir(exist_ok=True)
     shutil.copy(Path(manifest["target_directory"]) / ARCH / "release" / ui.name, ui)
     run("xcrun", "strip", "-S", "-x", ui)
     shutil.copytree(source, display)
@@ -192,7 +193,20 @@ def build(staging, manager, source, identity):
     for name in ("LICENSE", "NOTICE"):
         shutil.copyfile(manager / name, resources / ("Manager-" + name + ".txt"))
     sign(bundle, identity)
-    return bundle, session.pair(bundle, not identity)
+    pins = session.pair(bundle, not identity)
+    if pins:
+        check_seal(bundle, pins)
+    return bundle, pins
+
+
+def check_seal(bundle, pins):
+    # Inspect final signed files, including the outer CodeResources. Never put
+    # any of these values in a program argument or diagnostic.
+    for path in bundle.rglob("*"):
+        require(not path.is_symlink())
+        if path.is_file():
+            data = path.read_bytes()
+            require(not any(pin in data for pin in pins.splitlines()))
 
 
 def install(output, parent, staging, bundle, pins):

@@ -122,6 +122,21 @@ class SessionTests(unittest.TestCase):
             with self.assertRaises(dev.InvalidSession):
                 build.validate_display(self.root)
 
+    def test_signed_layouts_and_no_literal_pins_in_outer_seal(self):
+        for development in (True, False):
+            cli, display, ui = dev.products(self.bundle, development)
+            self.assertEqual(cli.parent, display.parent)
+            self.assertEqual(ui.parent, self.bundle / "Contents/MacOS")
+            self.assertEqual(cli.parent == ui.parent, not development)
+        file = self.bundle / "Contents/_CodeSignature/CodeResources"
+        file.parent.mkdir(parents=True)
+        file.write_bytes(b"resource seal")
+        pins = sample_pair()
+        build.check_seal(self.bundle, pins)
+        file.write_bytes(pins[:40])
+        with self.assertRaises(dev.InvalidSession):
+            build.check_seal(self.bundle, pins)
+
 
 if __name__ == "__main__":
     unittest.main()

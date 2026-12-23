@@ -167,14 +167,17 @@ fn only_the_real_bundled_cli_runs_from_the_selected_workspace() {
     let root = temp.path().canonicalize().unwrap();
     let m = Manager::new(root.clone());
     assert!(m.command(t).is_err());
-    assert_eq!(
-        m.program,
-        std::env::current_exe()
+    let ui = std::env::current_exe().unwrap().canonicalize().unwrap();
+    let expected = if cfg!(feature = "local-peer") {
+        ui.parent()
             .unwrap()
-            .canonicalize()
+            .parent()
             .unwrap()
-            .with_file_name("modavd")
-    );
+            .join("Resources/Tools/modavd")
+    } else {
+        ui.with_file_name("modavd")
+    };
+    assert_eq!(m.program, expected);
     fs::create_dir(root.join("sdk")).unwrap();
     fs::create_dir(root.join("tools")).unwrap();
     fs::write(root.join("tools/modavd"), b"untrusted").unwrap();

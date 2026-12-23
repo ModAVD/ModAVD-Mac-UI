@@ -54,13 +54,17 @@ def signature(path, role, development):
     return matches[0]
 
 
-def products(bundle):
-    directory = bundle / "Contents/MacOS"
-    return directory / "modavd", directory / DISPLAY, directory / "modavd-macos"
+def products(bundle, development=True):
+    macos = bundle / "Contents/MacOS"
+    # codesign writes literal ad-hoc designated requirements for code directly
+    # under MacOS. Seal every byte of the development tools as resources instead.
+    # Verify each signed role independently in both layouts.
+    tools = bundle / "Contents/Resources/Tools" if development else macos
+    return tools / "modavd", tools / DISPLAY, macos / "modavd-macos"
 
 
 def pair(bundle, development):
-    cli, display, _ = products(bundle)
+    cli, display, _ = products(bundle, development)
     outer = signature(bundle, BUNDLE_ID, development)
     one = signature(cli, CLI_ROLE, development)
     two = signature(display, DISPLAY_ROLE, development)
