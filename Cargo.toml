@@ -5,6 +5,10 @@ edition = "2024"
 publish = false
 license = "AGPL-3.0-or-later"
 
+[features]
+# Only an explicit ad-hoc build can forward a development label.
+local-peer = []
+
 [dependencies]
 dioxus = { version = "0.7.10", default-features = false, features = ["minimal", "document", "mounted"] }
 dioxus-desktop = { version = "0.7.10", default-features = false, features = ["tokio_runtime", "devtools"] }
