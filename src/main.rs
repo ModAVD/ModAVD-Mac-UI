@@ -22,6 +22,7 @@ use state::*;
 use std::time::Duration;
 
 fn main() {
+    manager::pin_cli_at_launch();
     let window = WindowBuilder::new()
         .with_title("ModAVD")
         .with_title_hidden(true)

@@ -167,17 +167,7 @@ fn only_the_real_bundled_cli_runs_from_the_selected_workspace() {
     let root = temp.path().canonicalize().unwrap();
     let m = Manager::new(root.clone());
     assert!(m.command(t).is_err());
-    let ui = std::env::current_exe().unwrap().canonicalize().unwrap();
-    let expected = if cfg!(feature = "local-peer") {
-        ui.parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .join("Resources/Tools/modavd")
-    } else {
-        ui.with_file_name("modavd")
-    };
-    assert_eq!(m.program, expected);
+    assert!(m.cli.is_none());
     fs::create_dir(root.join("sdk")).unwrap();
     fs::create_dir(root.join("tools")).unwrap();
     fs::write(root.join("tools/modavd"), b"untrusted").unwrap();
@@ -204,6 +194,59 @@ fn only_the_real_bundled_cli_runs_from_the_selected_workspace() {
     fs::create_dir_all(sealed.join("sdk")).unwrap();
     assert!(!workspace(&sealed));
 }
+
+#[test]
+fn only_a_packaged_desktop_can_resolve_its_signed_tool_layout() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    fs::write(root.join("modavd"), b"unrelated sibling").unwrap();
+    assert!(Cli::bundled(&root.join("modavd-macos")).is_none());
+    let contents = root.join("Local Build.app/Contents");
+    let ui = contents.join("MacOS/modavd-macos");
+    let dev = contents.join("Resources/Tools/modavd");
+    let release = contents.join("MacOS/modavd");
+    for file in [&ui, &dev, &release] {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, b"fixture").unwrap();
+    }
+    assert!(Cli::bundled(&ui).is_none());
+    fs::write(contents.join("Info.plist"), b"fixture").unwrap();
+    let expected = if cfg!(feature = "local-peer") {
+        dev
+    } else {
+        release
+    };
+    assert_eq!(Cli::bundled(&ui).unwrap().path, expected);
+    fs::remove_file(&expected).unwrap();
+    assert!(Cli::bundled(&ui).is_none());
+}
+
+#[test]
+fn switching_roots_cannot_adopt_a_changed_or_replaced_cli() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().canonicalize().unwrap();
+    let program = dir.join("modavd");
+    fs::write(&program, b"initial").unwrap();
+    let cli = Cli::read(&program).unwrap();
+    for root in ["A", "B"] {
+        fs::create_dir_all(dir.join(root).join("sdk")).unwrap();
+    }
+    let first = Manager::for_workspace(dir.join("A"), Some(cli.clone()));
+    assert!(first.command(t).is_ok());
+    fs::rename(&program, dir.join("previous")).unwrap();
+    fs::write(&program, b"replacement").unwrap();
+    let second = Manager::for_workspace(dir.join("B"), Some(cli));
+    assert!(first.command(t).is_err());
+    assert!(second.command(t).is_err());
+    let mut modified = Cli::read(&program).unwrap();
+    modified.changed.0 -= 1;
+    assert!(
+        Manager::for_workspace(dir.join("B"), Some(modified))
+            .command(t)
+            .is_err()
+    );
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn stale_confirmations_never_reach_a_write() {
     // The mock CLI will leave a marker if anything except info is invoked.

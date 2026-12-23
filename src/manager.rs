@@ -9,6 +9,7 @@ use std::{
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Stdio,
+    sync::LazyLock,
     time::Duration,
 };
 use tokio::{io::AsyncReadExt, process::Command, time::timeout};
@@ -23,15 +24,14 @@ const PREVIEW_BYTES: usize = 20 * 1024 * 1024;
 #[derive(Clone)]
 pub struct Manager {
     pub root: PathBuf,
-    program: PathBuf,
     workspace_identity: Option<(u64, u64)>,
-    cli_identity: Option<(u64, u64)>,
+    cli: Option<Cli>,
     pub window_supported: bool,
 }
 
-fn identity(path: &Path, directory: bool) -> Option<(u64, u64)> {
+fn directory_identity(path: &Path) -> Option<(u64, u64)> {
     let st = fs::symlink_metadata(path).ok()?;
-    (if directory { st.is_dir() } else { st.is_file() }).then(|| (st.dev(), st.ino()))
+    st.is_dir().then(|| (st.dev(), st.ino()))
 }
 
 fn workspace(path: &Path) -> bool {
@@ -69,42 +69,82 @@ fn advertises_window(help: &Value) -> bool {
     })
 }
 
-fn bundled_cli(ui: &Path) -> PathBuf {
-    if cfg!(feature = "local-peer") {
-        // The development bundle seals both signed peers as resources.
-        ui.parent()
-            .and_then(Path::parent)
-            .map(|contents| contents.join("Resources/Tools/modavd"))
-            .unwrap_or_default()
-    } else {
-        ui.with_file_name("modavd")
+#[derive(Clone, PartialEq, Eq)]
+struct Cli {
+    path: PathBuf,
+    device: u64,
+    inode: u64,
+    changed: (i64, i64),
+}
+
+impl Cli {
+    fn read(path: &Path) -> Option<Self> {
+        let st = fs::symlink_metadata(path).ok()?;
+        if !st.is_file() || !path.is_absolute() || path.canonicalize().ok()? != path {
+            return None;
+        }
+        Some(Self {
+            path: path.to_owned(),
+            device: st.dev(),
+            inode: st.ino(),
+            changed: (st.ctime(), st.ctime_nsec()),
+        })
     }
+
+    fn bundled(ui: &Path) -> Option<Self> {
+        if !ui.ends_with("Contents/MacOS/modavd-macos") {
+            return None;
+        }
+        let contents = ui.parent()?.parent()?;
+        if contents.parent()?.extension()? != "app" || !contents.join("Info.plist").is_file() {
+            return None;
+        }
+        // Ad-hoc tools are individually sealed resources. A cargo demo has no
+        // bundle and must never search its build or launch directory for a CLI.
+        let relative = if cfg!(feature = "local-peer") {
+            "Resources/Tools/modavd"
+        } else {
+            "MacOS/modavd"
+        };
+        Self::read(&contents.join(relative))
+    }
+}
+
+// Capture the installed tool even if the app starts on the demo screen.
+// Switching workspaces probes capabilities again, never adopts a replacement.
+static INSTALLED_CLI: LazyLock<Option<Cli>> = LazyLock::new(|| {
+    let ui = std::env::current_exe().ok()?.canonicalize().ok()?;
+    Cli::bundled(&ui)
+});
+
+pub fn pin_cli_at_launch() {
+    LazyLock::force(&INSTALLED_CLI);
 }
 
 impl Manager {
     pub fn new(root: PathBuf) -> Self {
-        let program = std::env::current_exe()
-            .and_then(fs::canonicalize)
-            .map(|ui| bundled_cli(&ui))
-            .unwrap_or_default();
-        Self::at(root, program)
+        Self::for_workspace(root, INSTALLED_CLI.clone())
     }
 
-    fn at(root: PathBuf, program: PathBuf) -> Self {
+    fn for_workspace(root: PathBuf, cli: Option<Cli>) -> Self {
         let root = root.canonicalize().unwrap_or(root);
         Self {
-            workspace_identity: identity(&root, true),
-            cli_identity: identity(&program, false),
+            workspace_identity: directory_identity(&root),
             root,
-            program,
+            cli,
             window_supported: false,
         }
+    }
+
+    #[cfg(test)]
+    fn at(root: PathBuf, program: PathBuf) -> Self {
+        Self::for_workspace(root, Cli::read(&program))
     }
 
     fn command(&self, t: Translate) -> Result<Command, String> {
         if !workspace(&self.root)
             || self.workspace_identity.is_none()
-            || identity(&self.root, true) != self.workspace_identity
+            || directory_identity(&self.root) != self.workspace_identity
         {
             return Err(t(
                 "未找到可信的工作区，请重新选择 ModAVD 目录。",
@@ -112,18 +152,18 @@ impl Manager {
             )
             .into());
         }
-        if !self.program.is_absolute()
-            || self.cli_identity.is_none()
-            || identity(&self.program, false) != self.cli_identity
-            || self.program.canonicalize().ok().as_ref() != Some(&self.program)
-        {
+        let Some(cli) = self
+            .cli
+            .as_ref()
+            .filter(|cli| Cli::read(&cli.path).as_ref() == Some(cli))
+        else {
             return Err(t(
                 "随附命令行已变化或缺失，请重新打开完整应用。",
                 "Bundled Manager changed or missing. Reopen the complete app.",
             )
             .into());
-        }
-        let mut cmd = Command::new(&self.program);
+        };
+        let mut cmd = Command::new(&cli.path);
         cmd.current_dir(&self.root)
             .args(["--root", ".", "--quiet", "--json"])
             .stdin(Stdio::null())
@@ -198,7 +238,8 @@ impl Manager {
     pub async fn list(&self, t: Translate) -> Result<Inventory, String> {
         let inventory: Inventory = self.run(&["list".into()], t).await?;
         let mut ids = std::collections::HashSet::new();
-        if Path::new(&inventory.root).canonicalize().ok().as_ref() != Some(&self.root)
+        if !Path::new(&inventory.root).is_absolute()
+            || Path::new(&inventory.root).canonicalize().ok().as_ref() != Some(&self.root)
             || inventory
                 .instances
                 .iter()
