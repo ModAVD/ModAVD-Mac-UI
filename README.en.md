@@ -35,8 +35,8 @@ Stop waiting dismisses the wait in the UI. A dispatched command may still finish
 
 This repository contains the desktop frontend. Install Go 1.26.5 or a later 1.26 toolchain, Python 3.9+, CMake 3.25+, Ninja and the required Rust and Go dependencies. Use separate, trusted source and build directories.
 
-- Set `CORE` to a ModAVD checkout with [NextDisplay](https://github.com/ModAVD/ModAVD/tree/main/ports/macos/next-display) and [window protocol v1](https://github.com/ModAVD/ModAVD/blob/main/tests/contracts/window/v1/README.md). Follow the native window instructions to prepare the offline archive directory `ND_ARCHIVES` and N11 protocol file `ND_PROTO`.
-- Set `MANAGER` to a [ModAVDManager](https://github.com/ModAVD/ModAVDManager) checkout supporting macOS independent windows and JSON protocol 2. Check for `internal/macos/display_darwin.go`. If main lacks that implementation, use a compatible development version. The demo runs without Manager.
+- Set `CORE` to a ModAVD checkout. Integration testing used [Core 9d77404](https://github.com/ModAVD/ModAVD/tree/9d77404da6c85aac025ef840b5484664e48a317a). Follow the [NextDisplay build instructions](https://github.com/ModAVD/ModAVD/tree/main/ports/macos/next-display) to prepare the offline archive directory `ND_ARCHIVES` and N11 protocol file `ND_PROTO`.
+- Set `MANAGER` to a ModAVDManager checkout. Integration testing used [Manager c9980a6](https://github.com/ModAVD/ModAVDManager/tree/c9980a64ead3e8fcd866d333a5bfe180fab87dad) from main, which supports macOS [window protocol v1](https://github.com/ModAVD/ModAVD/blob/main/tests/contracts/window/v1/README.md) and CLI JSON protocol 2. The demo runs without Manager.
 - Set `BUILD` to a new private build directory outside the repositories. Use a default Release window with testing and experimental clipboard support disabled.
 
 ```sh

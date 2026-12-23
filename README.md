@@ -35,8 +35,8 @@ cargo run --locked -- --demo
 
 本仓库只提供桌面端。构建前准备 Go 1.26.5 或更高的 1.26 工具链、Python 3.9+、CMake 3.25+、Ninja，以及所需的 Rust 和 Go 依赖。使用独立、可信的源码和构建目录。
 
-- `CORE` 指向包含 [NextDisplay](https://github.com/ModAVD/ModAVD/tree/main/ports/macos/next-display) 和 [窗口协议 v1](https://github.com/ModAVD/ModAVD/blob/main/tests/contracts/window/v1/README.md) 的 ModAVD 源码根目录。按原生窗口说明准备离线归档目录 `ND_ARCHIVES` 和 N11 协议文件 `ND_PROTO`。
-- `MANAGER` 指向支持 macOS 独立窗口和 JSON 协议 2 的 [ModAVDManager](https://github.com/ModAVD/ModAVDManager) 源码根目录。检出应包含 `internal/macos/display_darwin.go`。若主线缺少该实现，需先取得兼容的开发版本。单独运行界面演示无需 Manager。
+- `CORE` 指向 ModAVD 源码根目录。联调使用 [Core 9d77404](https://github.com/ModAVD/ModAVD/tree/9d77404da6c85aac025ef840b5484664e48a317a)。按 [NextDisplay 构建说明](https://github.com/ModAVD/ModAVD/tree/main/ports/macos/next-display) 准备离线归档目录 `ND_ARCHIVES` 和 N11 协议文件 `ND_PROTO`。
+- `MANAGER` 指向 ModAVDManager 源码根目录。联调使用已合入主线的 [Manager c9980a6](https://github.com/ModAVD/ModAVDManager/tree/c9980a64ead3e8fcd866d333a5bfe180fab87dad)，支持 macOS [窗口协议 v1](https://github.com/ModAVD/ModAVD/blob/main/tests/contracts/window/v1/README.md) 和 CLI JSON 协议 2。单独运行界面演示无需 Manager。
 - `BUILD` 指向仓库外新建的私有构建目录。使用默认 Release 窗口，关闭测试入口和实验性剪贴板。
 
 ```sh
