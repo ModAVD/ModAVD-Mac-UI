@@ -1,4 +1,4 @@
-use crate::model::*;
+use crate::{games::Progress, model::*};
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -14,6 +14,7 @@ use std::{
 };
 use tokio::{io::AsyncReadExt, process::Command, time::timeout};
 
+mod migration;
 mod protocol;
 pub use protocol::Outcome;
 use protocol::{SETTINGS, Status, decode, outcome, timed_out};
@@ -126,6 +127,10 @@ impl Manager {
         Self::for_workspace(root, INSTALLED_CLI.clone())
     }
 
+    pub fn identity(&self) -> Option<(u64, u64)> {
+        self.workspace_identity
+    }
+
     fn for_workspace(root: PathBuf, cli: Option<Cli>) -> Self {
         let root = root.canonicalize().unwrap_or(root);
         Self {
@@ -184,7 +189,8 @@ impl Manager {
             "help" => 6,
             "create" => 1500,
             "start" | "play" => 420,
-            "stop" | "install" | "delete" => 150,
+            "stop" | "delete" => 150,
+            "install" => 1000, // 900 s ADB install plus guest lock and boot checks.
             "shell" => 25,
             _ => 45,
         };
@@ -299,6 +305,7 @@ impl Manager {
         action: &Action,
         previous: Option<&Instance>,
         canceled: &Cell<bool>,
+        progress: &dyn Fn(Progress),
         t: Translate,
     ) -> Result<Outcome, String> {
         if action.needs_display() && !self.window_supported {
@@ -327,6 +334,17 @@ impl Manager {
         if canceled.get() {
             return Err(t("请求已取消。", "Request canceled.").into());
         }
+        if let Action::Game(game, source) = action {
+            let before = previous.ok_or(t("找不到该实例。", "Instance not found."))?;
+            if let Some(source) = source {
+                self.prepare_android(game, source, before, canceled, progress, t)
+                    .await?;
+            }
+            if canceled.get() {
+                return Err(t("请求已取消。", "Request canceled.").into());
+            }
+            progress(Progress::Launching);
+        }
         let args = arguments(action, previous);
         let data: Value = self.run(&args, t).await?;
         outcome(action, &data, t)
@@ -339,9 +357,10 @@ impl Manager {
         action: &Action,
         old: Option<&Instance>,
         canceled: &Cell<bool>,
+        progress: &dyn Fn(Progress),
         t: Translate,
     ) -> (Result<Outcome, String>, Result<Inventory, String>) {
-        let mut result = self.apply(action, old, canceled, t).await;
+        let mut result = self.apply(action, old, canceled, progress, t).await;
         let status = match action.id() {
             Some(id) if action.observes_boot() => Some(self.status(id, t).await),
             _ => None,
@@ -435,6 +454,20 @@ fn arguments(action: &Action, previous: Option<&Instance>) -> Vec<OsString> {
             i.to_string().into(),
             command.argument().into(),
         ],
+        Action::Game(game, _) => match game.mode {
+            StartMode::Windowed => vec![
+                "play".into(),
+                game.index.to_string().into(),
+                game.target.clone().into(),
+            ],
+            StartMode::Headless => vec![
+                "start".into(),
+                game.index.to_string().into(),
+                "--headless".into(),
+                "--launch".into(),
+                game.target.clone().into(),
+            ],
+        },
         Action::Settings(i) => vec!["play".into(), i.to_string().into(), SETTINGS.into()],
         Action::Stop(i) => vec!["stop".into(), i.to_string().into()],
         Action::Resume(i) => vec!["create".into(), "--resume".into(), i.to_string().into()],

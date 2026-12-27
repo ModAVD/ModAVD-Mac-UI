@@ -16,6 +16,7 @@ pub fn Overlay(panel: Panel) -> Element {
         Panel::Editor(None) => t("新建实例", "New instance"),
         Panel::Editor(Some(_)) => t("实例配置", "Configure instance"),
         Panel::Details(_) => t("实例详情", "Instance details"),
+        Panel::Games(_) => t("添加游戏", "Add game"),
         Panel::Preview(_) => t("画面预览", "Screenshot"),
         Panel::Confirm(_, Action::Stop(_)) => t("关闭实例", "Shut down"),
         Panel::Confirm(_, Action::Install(_, _)) => t("安装 APK", "Install APK"),
@@ -58,6 +59,9 @@ pub fn Overlay(panel: Panel) -> Element {
                 },
                 Panel::Details(instance) => rsx! {
                     Details { instance }
+                },
+                Panel::Games(instance) => rsx! {
+                    crate::game_panel::Games { instance }
                 },
                 Panel::Preview(instance) => rsx! {
                     Preview { instance }

@@ -1,6 +1,7 @@
 use crate::model::Action;
 use crate::{
     demo,
+    games::{Progress, SavedGame},
     manager::Manager,
     model::*,
     preferences::{self, Launch},
@@ -22,6 +23,7 @@ pub enum Page {
 pub enum Panel {
     Editor(Option<Instance>),
     Details(Instance),
+    Games(Instance),
     Confirm(Instance, Action),
     Preview(Instance),
 }
@@ -29,7 +31,7 @@ impl Panel {
     pub fn instance(&self) -> Option<&Instance> {
         match self {
             Self::Editor(i) => i.as_ref(),
-            Self::Details(i) | Self::Confirm(i, _) | Self::Preview(i) => Some(i),
+            Self::Details(i) | Self::Games(i) | Self::Confirm(i, _) | Self::Preview(i) => Some(i),
         }
     }
 }
@@ -54,6 +56,7 @@ pub struct State {
     pub check: Option<Result<Check, String>>,
     pub usage: Option<Result<Usage, String>>,
     pub pending: Option<Action>,
+    pub progress: Option<Progress>,
     pub loading: bool,
     pub scanning: bool,
     pub connecting: bool,
@@ -85,6 +88,7 @@ impl State {
             check: None,
             usage: None,
             pending: None,
+            progress: None,
             loading: false,
             scanning: false,
             connecting: false,
@@ -125,6 +129,28 @@ impl State {
                 .iter()
                 .any(|r| r.root.as_ref() == self.root() && r.id.is_none_or(|slot| slot == id))
     }
+    pub fn games(&self) -> impl Iterator<Item = &SavedGame> {
+        let identity = self.manager.as_ref().and_then(Manager::identity);
+        self.prefs
+            .games
+            .iter()
+            .filter(move |g| Some(g.workspace) == identity && g.shortcut.valid())
+    }
+    fn record_game(&mut self, action: &Action) {
+        let Some(workspace) = self.manager.as_ref().and_then(Manager::identity) else {
+            return;
+        };
+        match action {
+            Action::Game(game, _) => {
+                SavedGame::save(&mut self.prefs.games, workspace, game.clone())
+            }
+            Action::Delete(id) => self
+                .prefs
+                .games
+                .retain(|g| g.workspace != workspace || g.shortcut.index != *id),
+            _ => {}
+        }
+    }
     fn begin(&mut self, action: &Action) -> Option<Request> {
         if !self.unlocked()
             || action.id().is_some_and(|id| !self.available(id))
@@ -144,6 +170,7 @@ impl State {
         };
         self.requests.push(request.clone());
         self.pending = Some(action.clone());
+        self.progress = None;
         self.notice = None;
         Some(request)
     }
@@ -156,6 +183,7 @@ impl State {
         };
         request.canceled.set(true);
         self.pending = None;
+        self.progress = None;
         self.panel = None;
         self.invalidate();
         true
@@ -170,6 +198,7 @@ impl State {
             return false;
         }
         self.pending = None;
+        self.progress = None;
         self.invalidate();
         true
     }
@@ -207,6 +236,9 @@ impl State {
                         && e.missing.as_ref().is_some_and(|items| !items.is_empty())
                 })
             })
+    }
+    pub fn temporary(&self) -> bool {
+        self.file.is_none()
     }
     pub fn new_enabled(&self) -> bool {
         self.unlocked() && self.inventory.can_create() && !self.setup_needed()
@@ -335,6 +367,13 @@ impl Desk {
     pub fn create(self) {
         if self.0.peek().new_enabled() {
             self.show(Panel::Editor(None));
+        }
+    }
+    pub fn forget(mut self, saved: &SavedGame) {
+        let mut s = self.0.write();
+        if s.unlocked() && s.games().any(|g| g == saved) {
+            s.prefs.games.retain(|g| g != saved);
+            s.save();
         }
     }
     pub fn power(self, id: Id) {
@@ -515,8 +554,14 @@ impl Desk {
         };
         spawn_forever(async move {
             let (outcome, list) = if let Some(m) = &mut manager {
+                let progress = |step| {
+                    if self.0.peek().revision == request.revision {
+                        let mut state = self.0;
+                        state.write().progress = Some(step);
+                    }
+                };
                 let (out, list) = m
-                    .perform(&action, before.as_ref(), &request.canceled, t)
+                    .perform(&action, before.as_ref(), &request.canceled, &progress, t)
                     .await;
                 (out, Some(list))
             } else {
@@ -568,6 +613,7 @@ impl Desk {
                             .to_owned(),
                         )
                     } else {
+                        s.record_game(&action);
                         s.save();
                         let (error, text) = out.feedback(&action, t);
                         (error, text.to_owned())

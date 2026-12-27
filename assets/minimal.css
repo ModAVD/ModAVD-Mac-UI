@@ -869,3 +869,144 @@
     margin-top: 10px;
   }
 }
+
+/* A shortcut lives under its instance. Keep the launch and remove targets distinct. */
+.game-bar {
+  margin-bottom: 22px;
+}
+.game-heading,
+.game-entry,
+.game-play,
+.game-file,
+.game-choice,
+.game-consent {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.game-heading,
+.game-file,
+.game-choice {
+  justify-content: space-between;
+}
+.game-heading h2 {
+  font-size: 15px;
+  font-weight: 600;
+}
+.game-entry {
+  border-bottom: 1px solid var(--line);
+}
+.game-play {
+  min-width: 0;
+  flex: 1;
+  min-height: 42px;
+  justify-content: flex-start;
+}
+.game-play strong,
+.game-file small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.game-play span,
+.game-choice span,
+.game-file small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.game-play span {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.game-play .icon,
+.game-play:hover:not(:disabled) {
+  color: var(--blue);
+}
+.game-sheet,
+.game-target,
+.game-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.game-sheet {
+  padding-block: 18px;
+  gap: 16px;
+}
+.game-sheet > .segmented button {
+  flex: 1 0 auto;
+}
+.game-sheet > .link {
+  justify-self: start;
+}
+.game-choice,
+.game-target input {
+  text-align: left;
+  border: 1px solid var(--line);
+  padding: 10px 13px;
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--ink);
+}
+.game-choice[aria-pressed="true"] {
+  border-color: var(--blue);
+  background: var(--tint);
+  color: var(--blue);
+}
+.game-choice[aria-pressed="true"] span {
+  color: inherit;
+}
+.game-choice strong,
+.game-target,
+.game-heading strong,
+.game-play strong,
+.game-file strong {
+  font-weight: 550;
+}
+.game-target input {
+  font: 13px var(--mono);
+  width: 100%;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.game-note {
+  background: var(--subtle);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  color: var(--ink2);
+  line-height: 1.55;
+  font-size: 13px;
+}
+.game-note strong {
+  color: var(--ink);
+  display: block;
+  margin-bottom: 4px;
+}
+.game-consent {
+  cursor: pointer;
+  line-height: 1.4;
+}
+.game-consent input {
+  appearance: auto;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--blue-solid);
+  margin: 0;
+  flex-shrink: 0;
+}
+.game-file > div {
+  min-width: 0;
+}
+.game-file small {
+  display: block;
+}
+.game-file button {
+  flex-shrink: 0;
+}
+.game-sheet .game-heading {
+  border-top: 1px solid var(--line);
+  padding-top: 13px;
+}
+.game-sheet + .sheet-actions .hint {
+  margin-right: auto;
+}

@@ -91,7 +91,11 @@ pub fn apply(list: &mut Inventory, action: &Action, t: Translate) -> Result<Outc
             selected = Some(id);
         }
         Action::Delete(id) => list.instances.retain(|i| i.index != *id),
-        Action::Install(_, _) | Action::Open(_) | Action::Window(_, _) | Action::Settings(_) => {
+        Action::Game(_, _)
+        | Action::Install(_, _)
+        | Action::Open(_)
+        | Action::Window(_, _)
+        | Action::Settings(_) => {
             return Err(t("请先连接实际工作区。", "Connect a workspace first.").into());
         }
         _ => {

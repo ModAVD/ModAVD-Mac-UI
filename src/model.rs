@@ -1,3 +1,4 @@
+use crate::games::{Game, SavedGame, Shortcut, Source};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -18,6 +19,8 @@ pub struct Preferences {
     pub start_mode: StartMode,
     pub reduce_motion: bool,
     pub manual_refresh: bool,
+    #[serde(default, deserialize_with = "crate::games::load_shortcuts")]
+    pub games: Vec<SavedGame>,
 }
 
 impl Preferences {
@@ -336,6 +339,11 @@ impl Inventory {
             Action::Window(id, _) => self
                 .get(*id)
                 .is_some_and(|i| i.supported() && i.phase() == Phase::Online && i.window),
+            Action::Game(shortcut, source) => {
+                shortcut.valid()
+                    && (source.is_none() || Game::for_package(&shortcut.target).is_some())
+                    && self.get(shortcut.index).is_some_and(Instance::can_edit)
+            }
             Action::Create(form) => self.can_create() && form.valid(),
             Action::Edit(id, form) => form.valid() && self.get(*id).is_some_and(Instance::can_edit),
             Action::Delete(id) => self.get(*id).is_some_and(Instance::can_delete),
@@ -408,6 +416,7 @@ pub enum Action {
     Open(Id),
     Window(Id, WindowCommand),
     Settings(Id),
+    Game(Shortcut, Option<Source>),
     Stop(Id),
     Create(Form),
     Resume(Id),
@@ -419,9 +428,10 @@ pub enum Action {
 impl Action {
     pub fn needs_display(&self) -> bool {
         matches!(self, Self::Open(_) | Self::Window(_, _) | Self::Settings(_))
+            || matches!(self, Self::Game(game, _) if game.mode == StartMode::Windowed)
     }
     pub fn observes_boot(&self) -> bool {
-        self.needs_display() || matches!(self, Self::Start(_) | Self::Stop(_))
+        self.needs_display() || matches!(self, Self::Start(_) | Self::Stop(_) | Self::Game(_, _))
     }
     pub fn id(&self) -> Option<Id> {
         match self {
@@ -435,10 +445,13 @@ impl Action {
             | Self::Delete(id)
             | Self::Install(id, _) => Some(*id),
             Self::Create(_) => None,
+            Self::Game(game, _) => Some(game.index),
         }
     }
     pub fn pending(&self, t: Translate) -> &'static str {
         match self {
+            Self::Game(_, Some(_)) => t("正在准备安卓版", "Preparing Android edition"),
+            Self::Game(_, None) => t("正在启动游戏", "Launching game"),
             Self::Start(_) => t("正在开机", "Starting Android"),
             Self::Open(_) => t("正在连接窗口", "Opening window"),
             Self::Window(_, WindowCommand::Show) => t("正在显示窗口", "Showing window"),
@@ -454,6 +467,7 @@ impl Action {
     }
     pub fn success(&self, t: Translate, next_boot: bool) -> &'static str {
         match self {
+            Self::Game(_, _) => t("游戏已启动", "Game launched"),
             Self::Start(_) => t("Android 已就绪", "Android is ready"),
             Self::Open(_) => t("窗口已连接", "Window attached"),
             Self::Window(_, WindowCommand::Show) => t("已请求显示窗口", "Window display requested"),

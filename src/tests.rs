@@ -411,3 +411,17 @@ fn launchpad_actions_reflect_capability_and_the_grant_not_visibility() {
     assert!(fallback.contains("查看画面") && fallback.contains("关机"));
     assert!(!fallback.contains("打开窗口") && !fallback.contains("Android 设置"));
 }
+
+#[test]
+fn invalid_shortcuts_do_not_reset_other_preferences() {
+    let good = serde_json::json!({"workspace":[1,2],"shortcut":{
+        "index":0,"mode":"headless","target":"example.game"
+    }});
+    let mut bad = good.clone();
+    bad["shortcut"]["target"] = "--help".into();
+    let value = serde_json::json!({"english":true,"games":[null,bad,good,good]});
+    let prefs: Preferences = serde_json::from_value(value).unwrap();
+    assert!(prefs.english);
+    assert_eq!(prefs.games.len(), 1);
+    assert_eq!(prefs.games[0].shortcut.target, "example.game");
+}

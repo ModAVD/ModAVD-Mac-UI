@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 mod controls;
 mod demo;
+mod game_panel;
+mod games;
 mod home;
 mod manager;
 mod menu;

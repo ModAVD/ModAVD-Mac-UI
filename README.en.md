@@ -31,12 +31,28 @@ Use ⌘O to select a workspace, ⌘R to refresh, ⌘N to create an instance and 
 
 Stop waiting dismisses the wait in the UI. A dispatched command may still finish. If a window request times out, refresh to see whether Android started. You can then reopen the window, keep using the headless guest or shut it down normally. Landscape is recommended because forced portrait layouts can appear sideways in the independent window.
 
+## Check PlayCover compatibility and add shortcuts
+
+Select an instance in a real workspace and open **PlayCover check and shortcuts** under Games. Only this page checks the `Info.plist` identifiers of known games in the default PlayCover applications folder. The following official mainland China editions are supported.
+
+| Game | PlayCover identifier | Android package |
+| --- | --- | --- |
+| Arknights | `com.hypergryph.arknights` | `com.hypergryph.arknights` |
+| Arknights: Endfield | `com.hypergryph.endfield` | `com.hypergryph.endfield` |
+| Reverse: 1999 | `com.bluepoch.m.reverse1999` | `com.shenlan.m.reverse1999` |
+
+**Keep using the original game if you need its current session or local saves.** None of these games has a verified cross-platform session or local save import path. [Endfield's device verification guide](https://customer-service.hypergryph.com/app/endfield/question/ART176886838236482880873401) describes SMS verification by default. The check alone never boots Android, downloads, installs, accesses Keychain or copies game data.
+
+If you accept signing in again, select the separate Android edition, verify the game and click **Install or open Android edition**. Changing games clears consent. ModAVD boots the selected instance if necessary and opens an installed package directly. For a missing package, it downloads a single APK from the publisher over HTTPS or uses a trusted official APK you choose. Only known redirects are allowed. The file limit is 4 GiB. Downloads are staged in the workspace and removed after installation. A package name check cannot establish signer trust. First installs require `--new-package` from [Manager #747](https://github.com/ModAVD/ModAVDManager/pull/747). If unavailable, installation stops. Existing apps are never replaced.
+
+**Installed Android game** accepts a package or `package/Activity`. A successful launch saves the shortcut. Removing a shortcut leaves the game installed. Normal launches save per workspace and instance. Launching with an explicit workspace makes shortcut changes temporary. Check progress sharing with the publisher before switching accounts, servers or channels. Stopping the wait cannot roll back a submitted install or launch.
+
 ## Build the local app
 
 This repository contains the desktop frontend. Install Go 1.26.5 or a later 1.26 toolchain, Python 3.9+, CMake 3.25+, Ninja and the required Rust and Go dependencies. Use separate, trusted source and build directories.
 
 - Set `CORE` to a ModAVD checkout. Integration testing used [Core 9d77404](https://github.com/ModAVD/ModAVD/tree/9d77404da6c85aac025ef840b5484664e48a317a). Follow the [NextDisplay build instructions](https://github.com/ModAVD/ModAVD/tree/main/ports/macos/next-display) to prepare the offline archive directory `ND_ARCHIVES` and N11 protocol file `ND_PROTO`.
-- Set `MANAGER` to a ModAVDManager checkout. Integration testing used [Manager c9980a6](https://github.com/ModAVD/ModAVDManager/tree/c9980a64ead3e8fcd866d333a5bfe180fab87dad) from main, which supports macOS [window protocol v1](https://github.com/ModAVD/ModAVD/blob/main/tests/contracts/window/v1/README.md) and CLI JSON protocol 2. The demo runs without Manager.
+- Set `MANAGER` to a ModAVDManager checkout. Game integration testing used [Manager a7ab972](https://github.com/ModAVD/ModAVDManager/tree/a7ab972aaf1a013340b7a96381e472a1f8711ced), which supports macOS [window protocol v1](https://github.com/ModAVD/ModAVD/blob/main/tests/contracts/window/v1/README.md) and CLI JSON protocol 2. The demo runs without Manager.
 - Set `BUILD` to a new private build directory outside the repositories. Use a default Release window with testing and experimental clipboard support disabled.
 
 ```sh

@@ -59,7 +59,15 @@ impl Failure {
                 "实例不存在，请刷新。",
                 "Instance not found. Refresh the list.",
             ),
-            "app_launch_failed" | "app_not_installed" => app_failed(t),
+            "app_launch_failed" | "app_not_installed" => game_failed(t),
+            "package_mismatch" => t(
+                "所选 APK 与游戏包名不符，未安装。",
+                "APK package mismatch. Nothing installed.",
+            ),
+            "package_already_installed" => t(
+                "游戏已安装，未覆盖。请重新打开游戏。",
+                "Already installed. No replacement was made. Reopen the game.",
+            ),
             "unsupported" => t("此操作暂不可用。", "This operation is unavailable."),
             _ => t(
                 "操作未完成，请核对实例状态。",
@@ -83,6 +91,13 @@ fn app_failed(t: Translate) -> &'static str {
     )
 }
 
+fn game_failed(t: Translate) -> &'static str {
+    t(
+        "游戏未启动，请确认已安装对应版本并检查实例状态。",
+        "Game did not start. Check the installed edition and instance status.",
+    )
+}
+
 fn invalid(t: Translate) -> &'static str {
     t(
         "管理器回执缺失或不匹配，请核对实例状态。",
@@ -102,8 +117,13 @@ pub(super) fn decode<T: DeserializeOwned>(
     let data = reply.data.ok_or(invalid(t))?;
     if !reply.ok || !success {
         // play can return ok=true *and* a nonzero exit when Android refused the launch.
-        if data["app"]["package"] == SETTINGS && data["app"]["ok"] == false {
-            return Err(app_failed(t).into());
+        if data["app"]["ok"] == false {
+            return Err(if data["app"]["package"] == SETTINGS {
+                app_failed(t)
+            } else {
+                game_failed(t)
+            }
+            .into());
         }
         return Err(invalid(t).into());
     }
@@ -126,6 +146,32 @@ pub struct Outcome {
 
 impl Outcome {
     pub fn feedback(&self, action: &Action, t: Translate) -> (bool, &'static str) {
+        if matches!(action, Action::Game(_, _)) {
+            return match self.guest {
+                Some(GuestDraw::Timeout) => (
+                    true,
+                    t(
+                        "游戏已启动，等待 Android 绘制超时。",
+                        "Game launched. Android drawing timed out.",
+                    ),
+                ),
+                Some(GuestDraw::Unavailable) => (
+                    true,
+                    t(
+                        "游戏已启动，无法确认 Android 绘制状态。",
+                        "Game launched. Android drawing status unavailable.",
+                    ),
+                ),
+                Some(GuestDraw::Drawn) => (
+                    false,
+                    t(
+                        "Android 已绘制游戏画面",
+                        "Android rendered the game in the guest",
+                    ),
+                ),
+                None => (false, action.success(t, false)),
+            };
+        }
         match self.guest {
             Some(GuestDraw::Drawn) => (
                 false,
@@ -176,6 +222,7 @@ impl Status {
             Action::Stop(_) => !self.running && !self.window && self.status == "offline",
             Action::Window(_, WindowCommand::Detach) => self.running && !self.window,
             Action::Start(_) => self.running,
+            Action::Game(_, _) => self.running && (!action.needs_display() || self.window),
             _ => self.running && self.window,
         };
         if action.id() == Some(self.index)
@@ -195,9 +242,11 @@ impl Status {
 
 pub(super) fn outcome(action: &Action, data: &Value, t: Translate) -> Result<Outcome, String> {
     let instance = match action {
-        Action::Start(_) | Action::Open(_) | Action::Settings(_) | Action::Edit(_, _) => {
-            &data["instance"]
-        }
+        Action::Start(_)
+        | Action::Open(_)
+        | Action::Settings(_)
+        | Action::Game(_, _)
+        | Action::Edit(_, _) => &data["instance"],
         _ => data,
     };
     let id = serde_json::from_value::<Id>(instance["index"].clone())
@@ -206,11 +255,23 @@ pub(super) fn outcome(action: &Action, data: &Value, t: Translate) -> Result<Out
         .ok_or(invalid(t))?;
     let mut guest = None;
     let valid = match action {
-        Action::Start(_) | Action::Open(_) | Action::Settings(_) => {
-            if matches!(action, Action::Settings(_)) {
-                if data["app"]["package"] != SETTINGS || data["app"]["ok"] != true {
-                    return Err(app_failed(t).into());
+        Action::Start(_) | Action::Open(_) | Action::Settings(_) | Action::Game(_, _) => {
+            let expected = match action {
+                Action::Settings(_) => Some(SETTINGS),
+                Action::Game(game, _) => Some(game.package()),
+                _ => None,
+            };
+            if let Some(package) = expected
+                && (data["app"]["package"] != package || data["app"]["ok"] != true)
+            {
+                return Err(if matches!(action, Action::Settings(_)) {
+                    app_failed(t)
+                } else {
+                    game_failed(t)
                 }
+                .into());
+            }
+            if expected.is_some() && action.needs_display() {
                 guest = Some(
                     serde_json::from_value(data["game"]["window"].clone())
                         .map_err(|_| invalid(t))?,

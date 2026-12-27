@@ -192,6 +192,9 @@ fn Inspector(instance: Instance) -> Element {
             if live && windowed {
                 WindowTools { id, attached: i.window }
             }
+            if !s.demo() && i.supported() {
+                crate::game_panel::GameBar { instance: i.clone() }
+            }
             if phase == Phase::Failed && !i.creation_error.is_empty() {
                 p { class: "issue", "{i.creation_error}" }
             }

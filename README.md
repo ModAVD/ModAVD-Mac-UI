@@ -31,12 +31,28 @@ cargo run --locked -- --demo
 
 「取消等待」会结束界面上的等待，已经发出的操作可能仍在执行。如果开窗超时，先刷新列表检查 Android 是否已启动，再选择重新打开窗口、保持无头运行或正常关机。当前建议用横屏，部分强制竖屏的 Android 界面在独立窗口里可能侧转。
 
+## 检查 PlayCover 迁移与添加快捷方式
+
+在真实工作区选定实例，打开「游戏」下的「PlayCover 迁移检查与快捷方式」。只有打开这一页才会核对 PlayCover 默认应用目录里已知游戏的 `Info.plist` 标识。当前仅支持以下国服官包。
+
+| 游戏 | PlayCover 应用标识 | Android 包名 |
+| --- | --- | --- |
+| 明日方舟 | `com.hypergryph.arknights` | `com.hypergryph.arknights` |
+| 明日方舟：终末地 | `com.hypergryph.endfield` | `com.hypergryph.endfield` |
+| 重返未来：1999 | `com.bluepoch.m.reverse1999` | `com.shenlan.m.reverse1999` |
+
+**需要免登录或保留本地存档时，请继续使用原游戏。** 目前这三款都没有经过验证的跨平台会话或本地存档导入途径。[终末地的新设备验证说明](https://customer-service.hypergryph.com/app/endfield/question/ART176886838236482880873401)也提到默认短信验证。检查页不会启动实例、下载、安装、读取钥匙串或复制游戏数据。
+
+如果接受重新登录，可以勾选「另装安卓版」并核对目标游戏，再点「安装或打开安卓版」。切换游戏时需重新选择。ModAVD 会按需启动所选实例，直接打开已安装的同包名游戏。若未安装，会从发行商的 HTTPS 地址下载单包 APK，也可以选取自己信任的官方 APK。仅允许已知的跳转路径，文件上限为 4 GiB。下载暂存于工作区，安装结束后清理。包名核对无法证明签名可信。首次安装要求 [Manager #747](https://github.com/ModAVD/ModAVDManager/pull/747) 的 `--new-package`，缺少该选项时停止。不会覆盖已有应用。
+
+「已安装的安卓游戏」支持输入包名或 `包名/Activity`。成功启动后才保存快捷方式，移除快捷方式会保留游戏。正常启动时按工作区和实例保存，显式指定工作区时本次变更仅在当前会话有效。切换账号、服务器或渠道前请向发行商确认进度互通范围。取消等待不会回滚已发出的安装或启动命令。
+
 ## 装配本地应用
 
 本仓库只提供桌面端。构建前准备 Go 1.26.5 或更高的 1.26 工具链、Python 3.9+、CMake 3.25+、Ninja，以及所需的 Rust 和 Go 依赖。使用独立、可信的源码和构建目录。
 
 - `CORE` 指向 ModAVD 源码根目录。联调使用 [Core 9d77404](https://github.com/ModAVD/ModAVD/tree/9d77404da6c85aac025ef840b5484664e48a317a)。按 [NextDisplay 构建说明](https://github.com/ModAVD/ModAVD/tree/main/ports/macos/next-display) 准备离线归档目录 `ND_ARCHIVES` 和 N11 协议文件 `ND_PROTO`。
-- `MANAGER` 指向 ModAVDManager 源码根目录。联调使用已合入主线的 [Manager c9980a6](https://github.com/ModAVD/ModAVDManager/tree/c9980a64ead3e8fcd866d333a5bfe180fab87dad)，支持 macOS [窗口协议 v1](https://github.com/ModAVD/ModAVD/blob/main/tests/contracts/window/v1/README.md) 和 CLI JSON 协议 2。单独运行界面演示无需 Manager。
+- `MANAGER` 指向 ModAVDManager 源码根目录。游戏联调使用 [Manager a7ab972](https://github.com/ModAVD/ModAVDManager/tree/a7ab972aaf1a013340b7a96381e472a1f8711ced)，支持 macOS [窗口协议 v1](https://github.com/ModAVD/ModAVD/blob/main/tests/contracts/window/v1/README.md) 和 CLI JSON 协议 2。单独运行界面演示无需 Manager。
 - `BUILD` 指向仓库外新建的私有构建目录。使用默认 Release 窗口，关闭测试入口和实验性剪贴板。
 
 ```sh

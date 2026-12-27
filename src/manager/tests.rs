@@ -268,7 +268,13 @@ async fn stale_confirmations_never_reach_a_write() {
     let manager = Manager::at(root, program.canonicalize().unwrap());
     let old = demo::inventory().instances.remove(0);
     let result = manager
-        .apply(&Action::Delete(1), Some(&old), &Cell::new(false), t)
+        .apply(
+            &Action::Delete(1),
+            Some(&old),
+            &Cell::new(false),
+            &|_| {},
+            t,
+        )
         .await;
     assert!(matches!(result,Err(msg) if msg.contains("changed")));
     assert!(!manager.root.join("write-attempt").exists());
@@ -534,7 +540,7 @@ async fn capability_may_disappear_and_return_without_losing_headless_access() {
     assert!(!m.window_supported);
     assert_eq!(m.start_mode(StartMode::Windowed), StartMode::Headless);
     assert!(
-        m.apply(&Action::Open(2), list.get(2), &Cell::new(false), t)
+        m.apply(&Action::Open(2), list.get(2), &Cell::new(false), &|_| {}, t)
             .await
             .is_err()
     );
@@ -568,7 +574,7 @@ async fn missing_window_receipt_reconciles_a_running_guest_once() {
     fs::write(m.root.join("start"), b"").unwrap();
     fixture(&m, "help", json!({"commands":[]}));
     let (out, list) = m
-        .perform(&Action::Open(2), old.get(2), &Cell::new(false), t)
+        .perform(&Action::Open(2), old.get(2), &Cell::new(false), &|_| {}, t)
         .await;
     assert!(out.is_err());
     let list = list.unwrap();
@@ -599,6 +605,7 @@ async fn hidden_is_still_attached_and_user_close_reenables_open() {
             &Action::Window(2, WindowCommand::Hide),
             list.get(2),
             &Cell::new(false),
+            &|_| {},
             t,
         )
         .await;
@@ -610,4 +617,187 @@ async fn hidden_is_still_attached_and_user_close_reenables_open() {
     assert!(list.permits(&Action::Stop(2)));
     assert!(!m.status(2, t).await.unwrap().window);
     assert!(m.status(1, t).await.is_err());
+}
+
+fn game_action(mode: StartMode, source: Option<crate::games::Source>) -> Action {
+    Action::Game(
+        crate::games::Shortcut {
+            index: 2,
+            target: crate::games::Game::Reverse.package().into(),
+            mode,
+        },
+        source,
+    )
+}
+
+#[test]
+fn shortcut_checks_the_package_and_only_requires_guest_draw_for_play() {
+    let package = crate::games::Game::Reverse.package();
+    let windowed = game_action(StartMode::Windowed, None);
+    let headless = game_action(StartMode::Headless, None);
+    assert_eq!(arguments(&windowed, None), ["play", "2", package]);
+    assert_eq!(
+        arguments(&headless, None),
+        ["start", "2", "--headless", "--launch", package]
+    );
+    let mut data = json!({"instance":{"index":2,"running":true,"window":true},
+        "app":{"package":package,"ok":true},"launched":false});
+    assert!(outcome(&headless, &data, t).is_ok());
+    assert!(outcome(&windowed, &data, t).is_err());
+    data["game"] = json!({"window":"drawn"});
+    let out = outcome(&windowed, &data, t).unwrap();
+    assert!(out.feedback(&windowed, t).1.contains("game"));
+    data["instance"]["window"] = false.into();
+    assert!(outcome(&windowed, &data, t).is_err());
+    assert!(outcome(&headless, &data, t).is_ok());
+    data["app"]["package"] = "other.game".into();
+    assert!(outcome(&headless, &data, t).is_err());
+    data["app"]["ok"] = false.into();
+    let bytes = serde_json::to_vec(&json!({"ok":true,"data":data})).unwrap();
+    assert!(
+        decode::<Value>(&bytes, false, t)
+            .unwrap_err()
+            .contains("Game did not start")
+    );
+}
+
+fn fixture_game(m: &Manager, present: bool) {
+    fixture_device(m, true, false);
+    let pkg = crate::games::Game::Reverse.package();
+    let name = if present {
+        pkg.to_string()
+    } else {
+        format!("{pkg}.other")
+    };
+    fixture(
+        m,
+        "shell",
+        json!({"exit_code":0,"output":format!("package:{name}\r\nmodavd-query-complete\r\n")}),
+    );
+    fixture(
+        m,
+        "help",
+        json!({"commands":[{"name":"install","options":[{"flag":"--new-package NAME"}]}]}),
+    );
+    fixture(
+        m,
+        "install",
+        json!({"index":2,"package":pkg,"output":"Success"}),
+    );
+    fixture(
+        m,
+        "start",
+        json!({"instance":{"index":2,"running":true,"window":false},
+        "app":{"package":pkg,"ok":true},"launched":false}),
+    );
+}
+
+fn local_game(m: &Manager) -> Action {
+    let apk = m.root.join("official game.apk");
+    fs::write(&apk, b"mocked CLI input").unwrap();
+    game_action(StartMode::Headless, Some(crate::games::Source::Local(apk)))
+}
+
+fn trace(m: &Manager) -> Vec<String> {
+    fs::read_to_string(m.root.join("trace"))
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn import_reuses_only_exact_packages_and_never_downloads_for_installed_games() {
+    for present in [true, false] {
+        let (_temp, mut m) = mock();
+        fixture_game(&m, present);
+        let old = m.list(t).await.unwrap();
+        let action = if present {
+            game_action(StartMode::Headless, Some(crate::games::Source::Official))
+        } else {
+            local_game(&m)
+        };
+        let (result, after) = m
+            .perform(&action, old.get(2), &Cell::new(false), &|_| {}, t)
+            .await;
+        assert!(result.is_ok() && after.unwrap().get(2).unwrap().running);
+        let verbs = trace(&m);
+        assert_eq!(
+            verbs.iter().filter(|v| *v == "install").count(),
+            usize::from(!present)
+        );
+        assert_eq!(verbs.iter().filter(|v| *v == "start").count(), 1);
+        assert!(verbs.contains(&"status".to_owned()));
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn import_stops_on_ambiguous_probe_old_cli_or_mismatched_receipt() {
+    for (verb, data) in [
+        ("shell", json!({"exit_code":0,"output":""})),
+        (
+            "shell",
+            json!({"exit_code":0,"output":"error\nmodavd-query-complete\n"}),
+        ),
+        (
+            "shell",
+            json!({"exit_code":1,"output":"modavd-query-complete\n"}),
+        ),
+        (
+            "help",
+            json!({"commands":[{"name":"install","options":[{"flag":"--new-package-unsafe"}]}]}),
+        ),
+        (
+            "install",
+            json!({"index":2,"package":"com.example.other","output":"Success"}),
+        ),
+        (
+            "install",
+            json!({"index":1,"package":crate::games::Game::Reverse.package(),"output":"Success"}),
+        ),
+        (
+            "install",
+            json!({"index":2,"package":crate::games::Game::Reverse.package(),"output":"Failure"}),
+        ),
+    ] {
+        let (_temp, m) = mock();
+        fixture_game(&m, false);
+        fixture(&m, verb, data);
+        let old = m.list(t).await.unwrap();
+        let result = m
+            .apply(&local_game(&m), old.get(2), &Cell::new(false), &|_| {}, t)
+            .await;
+        assert!(result.is_err());
+        let verbs = trace(&m);
+        assert_eq!(
+            verbs.iter().filter(|v| *v == "install").count(),
+            usize::from(verb == "install")
+        );
+        assert!(!verbs.iter().any(|v| v == "start" || v == "play"));
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn cancellation_and_replaced_session_prevent_later_mutations() {
+    for cancel in [false, true] {
+        let (_temp, m) = mock();
+        fixture_game(&m, false);
+        let old = m.list(t).await.unwrap();
+        let canceled = Cell::new(false);
+        let notify = |step| {
+            if step == Progress::Checking {
+                if cancel {
+                    canceled.set(true);
+                } else {
+                    fixture_device(&m, true, true);
+                }
+            }
+        };
+        assert!(
+            m.apply(&local_game(&m), old.get(2), &canceled, &notify, t)
+                .await
+                .is_err()
+        );
+        assert!(!trace(&m).iter().any(|v| v == "install" || v == "start"));
+    }
 }
