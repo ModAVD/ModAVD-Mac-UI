@@ -56,9 +56,25 @@ python3 -B dev_session.py run
 
 ### 本地签名与重开
 
-本地 ad-hoc 构建只为本次签名后的两个产物建立开发绑定。每次打开或接管窗口都运行 `python3 -B dev_session.py run`。启动器校验已有绑定，退出桌面端时保留它。直接双击本地应用、缺少绑定或 CLI 未在 `help start` 中提供 `--window` 时，仍可使用无头功能。
+本地 ad-hoc 构建只为本次签名后的两个产物建立开发绑定。没有登记本机 DMG 时，每次打开或接管窗口都运行 `python3 -B dev_session.py run`。启动器校验已有绑定，退出桌面端时保留它。未登记时直接双击本地应用、缺少绑定或 CLI 未在 `help start` 中提供 `--window` 时，仍可使用无头功能。
 
 所有相关工作区的实例关机、所有窗口及管理器退出后，运行 `python3 -B dev_session.py retire` 清理本次绑定。需要再次开发时重新构建。保留旧会话的同时构建新版本，请给构建脚本和会话脚本分别传入相同的新 `--output` 目录，例如 `python3 -B dev_session.py --output "$OUTPUT" run`。不要复制、提交或分发本地绑定。
+
+### 制作与安装 DMG
+
+先按上文用当前代码装配本地应用。打包镜像额外需要 Python 3.11+、Swift 和支持 `diskutil image` 的 Apple Silicon 构建机。构建机和应用的最低系统版本分别校验。用独立虚拟环境安装已固定摘要的依赖。
+
+```sh
+python3 -m venv out/dmg-tools
+out/dmg-tools/bin/python3 -m pip install --require-hashes -r scripts/dmg-requirements.txt
+out/dmg-tools/bin/python3 -B dmg.py --local-session
+```
+
+自定义装配目录时也要给 `dmg.py` 传相同的 `--output`。脚本在该目录新建 `ModAVD-<版本>-macOS-arm64-local.dmg` 和同名 `.sha256` 文件，拒绝覆盖已有文件。镜像只放应用、应用程序目录链接与 Finder 布局资源。验证步骤包括只读挂载、逐文件内容比对和严格签名检查。
+
+打开镜像，将 ModAVD 拖到「应用程序」，弹出镜像，再打开安装后的应用。用 ⌘O 选择已准备的外部工作区。Android SDK、系统镜像、游戏和工作区数据不会放入镜像。
+
+本地版仅用于本机，未公证。打包成功时在本用户的系统临时目录登记对现有配对的引用。Finder 从同一构建的副本启动时可复用该引用，不会生成新配对。配对、标签和引用都不随 DMG 分发。系统清理临时目录、换用户或换机器后，窗口可能不可用。保留原装配目录，在清理配对前关闭对应实例和所有副本。发行构建使用 `dmg.py --developer-id` 检查同一团队的签名，DMG 签名、公证与分发验收另行执行。
 
 ### 发行签名
 

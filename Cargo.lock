@@ -2413,6 +2413,7 @@ dependencies = [
  "dioxus",
  "dioxus-desktop",
  "dioxus-ssr",
+ "libc",
  "rfd",
  "serde",
  "serde_json",

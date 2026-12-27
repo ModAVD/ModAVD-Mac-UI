@@ -7,9 +7,10 @@ license = "AGPL-3.0-or-later"
 
 [features]
 # Only an explicit ad-hoc build can forward a development label.
-local-peer = []
+local-peer = ["dep:libc"]
 
 [dependencies]
+libc = { version = "0.2", optional = true }
 dioxus = { version = "0.7.10", default-features = false, features = ["minimal", "document", "mounted"] }
 dioxus-desktop = { version = "0.7.10", default-features = false, features = ["tokio_runtime", "devtools"] }
 rfd = { version = "0.17", default-features = false }

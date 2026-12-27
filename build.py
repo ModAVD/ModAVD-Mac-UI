@@ -140,6 +140,11 @@ def environment(manager):
 def build(staging, manager, source, identity):
     env = environment(manager)
     features = [] if identity else ["--features", "local-peer"]
+    if not identity:
+        # Public build number only. No development label or peer digest is
+        # known until every bundled executable has been signed and verified.
+        serial = str(time.time_ns())
+        env["MODAVD_LOCAL_BUILD_NUMBER"] = serial
     print("Building the Rust desktop and native Manager CLI…", flush=True)
     run("cargo", "build", "--release", "--locked", "--target", ARCH, *features, env=env)
     manifest = json.loads(run("cargo", "metadata", "--format-version", "1", "--locked",
@@ -157,7 +162,6 @@ def build(staging, manager, source, identity):
     # are not labels and cannot grant access to another build's sessions.
     flags = "-s -w"
     if not identity:
-        serial = str(time.time_ns())
         flags += " -buildid=" + serial
         plist = display / "Contents/Info.plist"
         info = plistlib.loads(plist.read_bytes())
@@ -184,6 +188,8 @@ def build(staging, manager, source, identity):
         "NSHighResolutionCapable": True, "NSPrincipalClass": "NSApplication",
         "ModAVDLocalBuild": not identity,
     }
+    if not identity:
+        info["ModAVDLocalBuildNumber"] = serial
     plist = bundle / "Contents/Info.plist"
     plist.write_bytes(plistlib.dumps(info))
     run("plutil", "-lint", plist)

@@ -6,6 +6,7 @@ import contextlib
 import fcntl
 import os
 from pathlib import Path
+import plistlib
 import re
 import secrets
 import stat
@@ -162,6 +163,44 @@ def active(bundle):
     return result.returncode == 0 or bool(result.stdout)
 
 
+def finder_name(bundle):
+    # Keep compatibility with local builds made before Finder registration.
+    info = bundle / "Contents/Info.plist"
+    if not info.is_file():
+        return None
+    serial = plistlib.loads(info.read_bytes()).get("ModAVDLocalBuildNumber")
+    if serial is None:
+        return None
+    require(isinstance(serial, str) and re.fullmatch(r"[0-9]{19,20}", serial))
+    return "mv.ui." + serial
+
+
+def register_finder(parent, bundle):
+    """Register a verified local build on this Mac only, while holding locked(output)."""
+    existing(parent, bundle)
+    marker, _ = read_file(parent, MARKER)
+    name = finder_name(bundle)
+    require(name is not None)
+    with temporary() as root:
+        try:
+            write_once(root, name, marker)
+        except FileExistsError:
+            saved, _ = read_file(root, name)
+            require(secrets.compare_digest(saved, marker))
+
+
+def unregister_finder(root, bundle, marker):
+    name = finder_name(bundle)
+    if name is None:
+        return
+    try:
+        saved, identity = read_file(root, name)
+    except FileNotFoundError:
+        return
+    require(secrets.compare_digest(saved, marker))
+    unlink(root, name, identity)
+
+
 def existing(parent, bundle, retire=False):
     marker, owner = read_file(parent, MARKER)
     fields = re.fullmatch(rb"([0-9a-f]{16}) ([0-9]+) ([0-9]+)\n", marker)
@@ -174,6 +213,7 @@ def existing(parent, bundle, retire=False):
         require(secrets.compare_digest(data, pair(bundle, True)))
         if retire:
             require(not active(bundle))
+            unregister_finder(root, bundle, marker)
             unlink(root, name, identity)
             unlink(parent, MARKER, owner)
     return label

@@ -56,9 +56,25 @@ Follow the [Manager engine instructions](https://github.com/ModAVD/ModAVDManager
 
 ### Local signing and reopening
 
-An ad-hoc build creates a development binding for its final signed pair. Run `python3 -B dev_session.py run` each time you open the app or take over an existing window. The launcher verifies the existing binding and keeps it after the desktop quits. Headless controls remain available when opening the local app directly, when the binding is missing or when the CLI omits `--window` from `help start`.
+An ad-hoc build creates a development binding for its final signed pair. Without a registered local disk image, run `python3 -B dev_session.py run` each time you open the app or take over an existing window. The launcher verifies the existing binding and keeps it after the desktop quits. Headless controls remain available when opening an unregistered local app directly, when the binding is missing or when the CLI omits `--window` from `help start`.
 
 Once all related instances are offline and all windows and managers have exited, run `python3 -B dev_session.py retire` to remove this binding. Rebuild to start a fresh development session. To keep an old session while building another version, pass the same new `--output` directory to the build and session scripts, for example `python3 -B dev_session.py --output "$OUTPUT" run`. Keep local bindings private and out of source control and distribution.
+
+### Build and install a disk image
+
+Build a local app from the current source as described above. Image creation also needs Python 3.11+, Swift and an Apple Silicon build host with `diskutil image`. The build host requirements are separate from the app deployment target. Install the pinned build dependencies in a dedicated environment.
+
+```sh
+python3 -m venv out/dmg-tools
+out/dmg-tools/bin/python3 -m pip install --require-hashes -r scripts/dmg-requirements.txt
+out/dmg-tools/bin/python3 -B dmg.py --local-session
+```
+
+Pass the same `--output` to `dmg.py` if you built the app in a custom directory. The script creates `ModAVD-<version>-macOS-arm64-local.dmg` and a matching `.sha256` file there. Existing files are never overwritten. The image contains the app, an Applications link and Finder layout assets. Validation mounts the image read-only, compares every file and checks signatures in strict mode.
+
+Open the disk image, drag ModAVD to Applications, eject the image and launch the installed app. Use ⌘O to choose a prepared external workspace. Supply the Android SDK, system images, games and workspace data separately.
+
+The unnotarized local build is for this Mac only. Packaging registers a reference to the existing binding in the current user's private system temporary directory. Finder can reuse it for copies of this build. Launching never issues a binding. No reference, label or binding travels with the image. Window support may become unavailable after temporary files are cleared or when changing user or machine. Keep the build directory and close all instances and app copies before retiring the binding. For a distribution build use `dmg.py --developer-id` to check same-team signatures. DMG signing, notarization and distribution testing remain separate steps.
 
 ### Distribution signing
 

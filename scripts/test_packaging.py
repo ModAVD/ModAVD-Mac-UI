@@ -2,15 +2,17 @@
 
 import os
 from pathlib import Path
+import plistlib
 import secrets
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import build
+import dmg
 import dev_session as dev
 
 
@@ -63,6 +65,132 @@ class SessionTests(unittest.TestCase):
             with patch.object(dev, "pair", return_value=pins):
                 with self.assertRaises(dev.InvalidSession):
                     dev.existing(parent, self.bundle)
+
+    def sample_build(self):
+        info = self.bundle / "Contents/Info.plist"
+        info.parent.mkdir(parents=True)
+        info.write_bytes(plistlib.dumps({"ModAVDLocalBuildNumber": "1234567890123456789"}))
+
+    def test_finder_registration_is_private_and_uses_the_verified_marker(self):
+        self.sample_build()
+        with dev.locked(self.root) as parent, patch.object(dev, "pair", return_value=sample_pair()) as pair:
+            pins = pair.return_value
+            dev.issue(parent, pins)
+            pair.return_value = sample_pair()
+            with self.assertRaises(dev.InvalidSession):
+                dev.register_finder(parent, self.bundle)
+            self.assertEqual(len(list(self.store.iterdir())), 1)
+            pair.return_value = pins
+            dev.register_finder(parent, self.bundle)
+            dev.register_finder(parent, self.bundle)
+            self.assertEqual(len(list(self.store.iterdir())), 2)
+            entry = self.store / dev.finder_name(self.bundle)
+            self.assertEqual(entry.stat().st_mode & 0o777, 0o600)
+            self.assertTrue(entry.read_bytes() == (self.root / dev.MARKER).read_bytes())
+            self.assertNotIn(pins, entry.read_bytes())
+            with patch.object(dev, "active", return_value=False):
+                dev.existing(parent, self.bundle, retire=True)
+            self.assertFalse(any(self.store.iterdir()))
+
+    def test_finder_registration_does_not_take_over_an_existing_reference(self):
+        self.sample_build()
+        with dev.locked(self.root) as parent, patch.object(dev, "pair", return_value=sample_pair()) as pair:
+            dev.issue(parent, pair.return_value)
+            entry = self.store / dev.finder_name(self.bundle)
+            entry.write_bytes(b"other")
+            entry.chmod(0o600)
+            with self.assertRaises(dev.InvalidSession):
+                dev.register_finder(parent, self.bundle)
+            self.assertEqual(entry.read_bytes(), b"other")
+
+    def test_image_inputs_never_include_the_build_directory(self):
+        self.sample_build()
+        (self.root / dev.MARKER).write_text("private")
+        layout = dmg.layout(self.bundle, self.root / "Install.png")
+        self.assertEqual(layout["files"], [str(self.bundle)])
+        self.assertEqual(layout["symlinks"], {"Applications": "/Applications"})
+        self.assertEqual(list(dmg.files(self.bundle)), [Path("Contents/Info.plist")])
+        for name in [dev.MARKER, "mv.ui.sample", "mv.peer.example"]:
+            hidden = self.bundle / name
+            hidden.write_text("private")
+            with self.assertRaises(dev.InvalidSession):
+                dmg.files(self.bundle)
+            hidden.unlink()
+        (self.bundle / "link").symlink_to(self.root / dev.MARKER)
+        with self.assertRaises(dev.InvalidSession):
+            dmg.files(self.bundle)
+
+    def test_unexpected_volume_contents_and_wrong_applications_link_are_rejected(self):
+        mount = self.root / "mount"
+        mount.mkdir()
+        self.sample_build()
+        contents = dmg.files(self.bundle)
+        self.bundle.rename(mount / dmg.APP)
+        for name in (".DS_Store", ".VolumeIcon.icns", ".background.tiff"):
+            (mount / name).write_bytes(b"asset")
+        link = mount / "Applications"
+        link.symlink_to("/Applications")
+        with patch.object(dmg, "verify_bundle") as verify:
+            dmg.check_volume(mount, True, contents)
+            verify.assert_called_once_with(mount / dmg.APP, True)
+            extra = mount / dev.MARKER
+            extra.write_text("unexpected")
+            with self.assertRaises(dev.InvalidSession):
+                dmg.check_volume(mount, True, contents)
+            extra.unlink()
+            link.unlink()
+            link.symlink_to("/tmp")
+            with self.assertRaises(dev.InvalidSession):
+                dmg.check_volume(mount, True, contents)
+            link.unlink()
+            link.symlink_to("/Applications")
+            (mount / dmg.APP / "Contents/Info.plist").write_text("modified")
+            with self.assertRaises(dev.InvalidSession):
+                dmg.check_volume(mount, True, contents)
+            verify.assert_called_once()
+
+    def test_mounted_image_always_ejected_after_validation_failure(self):
+        disk = self.root / "test.dmg"
+        nodes = [{"dev-entry": "/dev/disk88"}, {"mount-point": str(self.root)}]
+        attach = Mock(stdout=plistlib.dumps({"system-entities": nodes}))
+        with patch.object(dmg.subprocess, "run", return_value=attach), \
+                patch.object(dev, "command") as command, patch.object(os.path, "ismount", return_value=True), \
+                patch.object(os, "statvfs") as stats, patch.object(dmg, "check_volume") as check:
+            stats.return_value.f_flag = 0
+            with self.assertRaises(dev.InvalidSession):
+                dmg.verify_disk(disk, True, {})
+            check.assert_not_called()
+            command.assert_called_with(dmg.DISKUTIL, "eject", "/dev/disk88")
+            stats.return_value.f_flag = os.ST_RDONLY
+            check.side_effect = dev.InvalidSession
+            with self.assertRaises(dev.InvalidSession):
+                dmg.verify_disk(disk, True, {})
+            check.assert_called_once_with(self.root, True, {})
+            command.assert_called_with(dmg.DISKUTIL, "eject", "/dev/disk88")
+            self.assertEqual(command.call_count, 4)
+
+    def test_image_publication_is_exclusive_and_registration_failure_rolls_back(self):
+        self.sample_build()
+        self.bundle.rename(self.root / dmg.APP)
+        fake = Mock()
+        fake.build_dmg.side_effect = lambda path, *a, **kw: Path(path).write_bytes(b"image")
+        disk = self.root / "ModAVD-0.1.0-macOS-arm64-local.dmg"
+        digest = disk.with_suffix(".dmg.sha256")
+        with patch.dict(sys.modules, {"dmgbuild": fake}), \
+                patch.object(dmg, "verify_bundle", return_value="0.1.0"), \
+                patch.object(dev, "existing"), patch.object(dev, "command"), \
+                patch.object(dmg, "verify_disk"), patch.object(dev, "register_finder") as register:
+            register.side_effect = dev.InvalidSession
+            with self.assertRaises(dev.InvalidSession):
+                dmg.image(self.root, True)
+            self.assertFalse(disk.exists() or digest.exists())
+            register.side_effect = None
+            self.assertEqual(dmg.image(self.root, True), disk.name)
+            self.assertEqual(digest.read_text(), f"{dmg.sha256(disk)}  {disk.name}\n")
+            with self.assertRaises(dev.InvalidSession):
+                dmg.image(self.root, True)
+            self.assertEqual(register.call_count, 2)
+            self.assertEqual(fake.build_dmg.call_count, 2)
 
     def test_malformed_pairs_never_create_a_file(self):
         with dev.locked(self.root) as parent:

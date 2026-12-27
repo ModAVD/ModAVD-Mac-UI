@@ -117,8 +117,24 @@ static INSTALLED_CLI: LazyLock<Option<Cli>> = LazyLock::new(|| {
     Cli::bundled(&ui)
 });
 
+#[cfg(feature = "local-peer")]
+mod finder;
+
+fn launch_label() -> Option<OsString> {
+    #[cfg(feature = "local-peer")]
+    {
+        static LABEL: LazyLock<Option<OsString>> = LazyLock::new(|| {
+            std::env::var_os(LABEL_ENV).or_else(|| finder::registered(INSTALLED_CLI.as_ref()?))
+        });
+        LABEL.clone()
+    }
+    #[cfg(not(feature = "local-peer"))]
+    None
+}
+
 pub fn pin_cli_at_launch() {
     LazyLock::force(&INSTALLED_CLI);
+    let _ = launch_label();
 }
 
 impl Manager {
@@ -171,7 +187,7 @@ impl Manager {
             .stderr(Stdio::null());
         bind(
             &mut cmd,
-            std::env::var_os(LABEL_ENV).as_deref(),
+            launch_label().as_deref(),
             cfg!(feature = "local-peer"),
         );
         Ok(cmd)
