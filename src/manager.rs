@@ -487,5 +487,7 @@ fn arguments(action: &Action, previous: Option<&Instance>) -> Vec<OsString> {
     args
 }
 
+mod automation;
+
 #[cfg(test)]
 mod tests;

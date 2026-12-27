@@ -515,7 +515,7 @@ fn Details(instance: Instance) -> Element {
                 }
             }
             if available {
-                div { class: "detail-actions",
+                div { class: "detail-actions", key: "{i.index}/{i.started_at}/{i.serial}",
                     button {
                         class: "btn secondary",
                         onclick: move |_| d.show(Panel::Preview(camera.clone())),
@@ -529,6 +529,7 @@ fn Details(instance: Instance) -> Element {
                         {t("安装 APK", "Install APK")}
                     }
                 }
+                MaaExport { instance: i.clone() }
             } else if s.demo() {
                 p { class: "hint",
                     Icon { name: "info" }
@@ -627,6 +628,73 @@ fn Preview(instance: Instance) -> Element {
                 onclick: move |_| shot.restart(),
                 Icon { name: "refresh" }
                 {t("刷新画面", "Refresh")}
+            }
+        }
+    }
+}
+
+#[component]
+fn MaaExport(instance: Instance) -> Element {
+    let d = desk();
+    let s = d.0.read();
+    let t = s.tr();
+    let Some(manager) = s.manager.clone() else {
+        return rsx! {};
+    };
+    let mut busy = use_signal(|| false);
+    let mut result = use_signal(|| None::<Result<std::path::PathBuf, String>>);
+    let id = instance.index;
+    let serial = instance.serial.clone();
+    let disabled = busy() || !s.available(id);
+    rsx! {
+        section { class: "maa-export",
+            div { class: "detail-title",
+                strong { "maa-cli · MaaEnd · M9A" }
+                button { class: "link", disabled,
+                    onclick: move |_| {
+                        let before = instance.clone();
+                        let manager = manager.clone();
+                        busy.set(true);
+                        spawn(async move {
+                            let folder = rfd::AsyncFileDialog::new()
+                                .set_title(t("选择私有目录来保存 Maa 连接", "Choose a private folder for the Maa connection"))
+                                .pick_folder().await;
+                            if let Some(folder) = folder {
+                                let valid = {
+                                    let latest = d.0.peek();
+                                    latest.available(id) && latest.inventory.get(id)==Some(&before)
+                                        && latest.manager.as_ref().is_some_and(|m| m.root==manager.root)
+                                };
+                                let update = if valid {
+                                    manager.export_maa(&before,folder.path(),t).await
+                                } else {
+                                    Err(t("实例已变化，请刷新后重试。","Instance changed. Refresh and try again.").to_owned())
+                                };
+                                result.set(Some(update));
+                            }
+                            busy.set(false);
+                        });
+                    },
+                    if busy() { {t("正在核对…", "Checking…")} }
+                    else { {t("导出连接", "Export connection")} }
+                }
+            }
+            p { {t("仅为当前实例生成连接文件。只交给可信工具，ADB 可控制此实例。", "Creates connection files for this instance. Share only with trusted tools as ADB can control Android.")} }
+            if let Some(status) = result() {
+                match status {
+                    Err(message) => rsx!{ p { class: "issue", role: "alert", "{message}" } },
+                    Ok(path) => {
+                        let adb = path.join("adb").to_string_lossy().into_owned();
+                        rsx! {
+                            p { class: "folder-path", role: "status", "{adb}" }
+                            div { class: "maa-links",
+                                button { class: "link", onclick:move |_| d.reveal(path.clone()), {t("打开目录","Open folder")} }
+                                button { class: "link", onclick:move |_| d.copy(adb.clone()), {t("复制 ADB 路径","Copy ADB path")} }
+                                button { class: "link", onclick:move |_| d.copy(serial.clone()), {t("复制序列号","Copy serial")} }
+                            }
+                        }
+                    },
+                }
             }
         }
     }

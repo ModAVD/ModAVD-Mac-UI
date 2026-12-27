@@ -64,6 +64,19 @@ python3 -B dev_session.py run
 
 发行构建将 `--local-session` 换为 `--identity "$SIGNING_IDENTITY"`，使用单独的输出目录。CLI 和 NextDisplay 并列放在 `Contents/MacOS`。脚本要求同一团队的 Developer ID Application、指定的 CLI 和窗口角色，并禁用开发标签转交。公证和分发验证需另外完成。
 
+## 连接 maa-cli、MaaEnd 和 M9A
+
+1. 在已连接的工作区启动目标 Next 实例，打开「实例详情」并选择「导出连接」。选择本机私有目录。路径可含文字、数字、点、连字符和下划线，不含空格或 shell 符号。工作区路径不受这项限制。
+2. 应用会核对所选实例、工作区 SDK、脚本专用 ADB 端口和在线序列号。核对通过才新建 `modavd-<脚本端口>-<实例编号>` 目录。同名目录已存在时停止。导出不会修改自动化工具的现有设置、选择任务或登录游戏。
+3. 保留导出目录。它包含仅针对该实例的 `adb` 入口，调用工作区中的 SDK，不下载额外程序。只交给可信工具，ADB 可操作该 Android 实例。请勿公开含本机路径的导出文件。移除配置时也要移除工具中指向它的引用。
+
+| 工具 | 接入方法 |
+| --- | --- |
+| [maa-cli](https://docs.maa.plus/zh-cn/manual/cli/config.html) | 运行 `maa dir config`，把与导出目录同名的 JSON 复制到该配置目录的 `profiles/` 下。保留已有文件。在自己的任务命令中指定 `-p <不含扩展名的文件名>`。预设为 ADB，连接配置为 CompatMac，触控方式为 ADB。 |
+| MaaEnd、M9A | 另建 ADB 连接，将「复制 ADB 路径」的结果填入 adb 路径，将「复制序列号」的结果填入地址。选择普通 ADB 控制器。支持手动选择时可用 Encode 截图和 AdbShell 输入。`MaaFramework.json` 仅供对照，不能用来替换整份工具配置。 |
+
+使用已登记的 `emulator-…` 序列号。只填实例详情里的回环地址可能找不到设备。导出的入口固定使用脚本专用端口，拒绝切换目标、修改服务或使用 5037。重建实例、更换工作区 SDK 或修改端口后请重新导出。本机验证范围为 maa-cli 的空任务和两款工具随附 MaaFramework 的连接与截图。工具各自的界面、识别效果和日常任务仍需单独验证。
+
 ## 检查
 
 ```sh

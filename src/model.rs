@@ -288,6 +288,10 @@ pub struct Inventory {
     pub engines: Vec<Engine>,
     pub adb_server_port: u16,
     pub script_adb_server_port: u16,
+    #[serde(default)]
+    pub port_base: u16,
+    #[serde(default)]
+    pub adb_exe: PathBuf,
     pub root: String,
 }
 

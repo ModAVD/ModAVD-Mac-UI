@@ -925,3 +925,26 @@ kbd {
     height: 40px;
   }
 }
+
+.maa-export {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--ink2);
+  line-height: 1.6;
+}
+.maa-export .detail-title {
+  margin-bottom: 4px;
+  color: var(--ink);
+}
+.maa-export .folder-path {
+  margin-top: 8px;
+  font-size: 12px;
+}
+.maa-links {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}

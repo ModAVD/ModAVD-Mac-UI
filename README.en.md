@@ -64,6 +64,19 @@ Once all related instances are offline and all windows and managers have exited,
 
 Replace `--local-session` with `--identity "$SIGNING_IDENTITY"` and use a separate output directory. The CLI and NextDisplay are siblings under `Contents/MacOS`. The script requires Developer ID Application signatures from one team, checks the CLI and window roles and disables development label forwarding. Notarization and distribution validation are separate steps.
 
+## Connect maa-cli, MaaEnd and M9A
+
+1. Start the target Next instance in a connected workspace. Open **Instance details**, choose **Export connection** and select a private local folder. For shell compatibility its path may contain letters, numbers, dots, hyphens and underscores. Avoid spaces and shell metacharacters in the export path. The workspace path can contain spaces.
+2. The app checks the selected instance, workspace SDK, script ADB port and registered online serial before creating `modavd-<script-port>-<instance-index>`. An existing folder is never overwritten. Exporting leaves other tools' settings untouched, selects no tasks and does not sign in.
+3. Keep the folder in place. Its per-instance `adb` entry uses the workspace SDK without downloading extra programs. Give access only to trusted tools as ADB can control Android. Keep local paths private. Remove references from your tools when removing an export.
+
+| Tool | Connection |
+| --- | --- |
+| [maa-cli](https://docs.maa.plus/en-us/manual/cli/config.html) | Run `maa dir config`. Copy the JSON named after the export folder into `profiles/` in that directory. Keep existing files. Select it in your task command with `-p <filename-without-extension>`. The profile uses the ADB preset, CompatMac connection config and ADB touch input. |
+| MaaEnd and M9A | Add a new connection with the standard ADB controller. Use **Copy ADB path** for the executable and **Copy serial** for the address. Select Encode capture and AdbShell input where available. Use `MaaFramework.json` as a reference only. Keep your complete configuration. |
+
+Use the registered `emulator-…` serial. The loopback address shown in instance details may fail to identify the device. The exported entry uses the script server only and refuses retargeting, server control and port 5037. Export again after recreating an instance, changing its SDK or changing ports. Local verification covered an empty maa-cli task and connection and capture through the MaaFramework libraries shipped with both applications. Their frontends, recognition and daily tasks need separate verification.
+
 ## Checks
 
 ```sh
